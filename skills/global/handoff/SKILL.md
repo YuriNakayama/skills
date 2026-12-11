@@ -1,0 +1,60 @@
+---
+name: handoff
+description: Move a running agent session (its project files and conversation) between the user's Mac and their remote devbox with the `handoff` command, including moving the current session itself. Use when the user says "このセッションを開発機へ", "リモートに移して", "開発機で続けたい", "Mac に戻して", "ローカルに戻して", "〇〇を開発機へ移して", "〇〇を Mac に戻して", "handoff", "move this session to the devbox/Mac", or asks which sessions are on which machine. Not for copying single files or deploying code.
+---
+
+# handoff: セッションを Mac と開発機のあいだで移す
+
+`handoff` コマンドは、プロジェクトの作業ツリーと会話記録を移し、移した先で Remote Control 付きで再開する。
+転送は必ず Mac 側で実行される。開発機のセッションは「Mac へ戻す依頼」を置くだけで、Mac の常駐ウォッチャーが拾って転送する。
+
+## 最初に確認すること
+
+```bash
+handoff status
+```
+
+1 行目の `side:` で、今いるのが `mac` か `devbox` かが分かる。`command not found` なら、handoff が入っていないと利用者に伝えて終える（Mac では `bin/handoff install`、開発機は Mac から `handoff install-remote`）。
+
+## 依頼ごとの手順
+
+どの手順でも、まず `--dry-run` の結果を利用者に要約して見せ、「実行して」などの返事を得てから本番を実行する。利用者が最初の依頼で「確認なしで」と言っていれば dry-run の確認は省いてよい。
+
+### 「このセッションを開発機へ」（side が mac）
+
+1. `handoff push --self --dry-run`
+2. 要約を見せて確認を取る（プロジェクト、セッション名、ファイル数、秘密情報の走査結果）
+3. `handoff push --self`
+4. 出力どおりに報告する（移した先のセッション名、アプリか claude.ai/code で開くこと）。そのあと「以後はこのセッションでは作業しません」と伝え、ターンを終える。このセッションでは以後ファイルを変えない（ガードのフックも止める）
+
+### 「このセッションを Mac へ」（side が devbox）
+
+1. `handoff request pull --self`（依頼を置くだけなので dry-run は不要）
+2. 「Mac への移動を依頼しました。Mac が起きていれば 1 分ほどで移ります。移った先は同じ名前のセッションです。」と伝え、**すぐにターンを終える**。これ以上ツールを使わない。Mac 側はこのセッションの記録が止まってから終了させるため、作業を続けると移動が遅れる
+
+### 「〇〇を開発機へ」「〇〇を Mac に戻して」（side が mac。操作用セッションなど）
+
+- 〇〇にはプロジェクト名（`~/project` 直下のディレクトリ名）か、アプリに出るセッション名を渡す
+- 開発機へ: `handoff push "〇〇" --dry-run` → 確認 → `handoff push "〇〇"`
+- Mac へ: `handoff pull "〇〇" --dry-run` → 確認 → `handoff pull "〇〇"`
+- 移し元のセッションが動いている（直近 30 秒に更新がある）と push は止まる。止めてもらってから再実行する
+
+### side が devbox で、ほかのセッションを移したいと言われたとき
+
+開発機からは Mac に届かないため、ここでは実行できない。スマホなら Mac の操作用セッション「workbench」に頼むよう案内する。
+
+## 出力の読み方と対応
+
+| 出力 | 対応 |
+| --- | --- |
+| `secret-like strings found` | 該当の「ファイル:行」を利用者に伝える（値は表示しない）。消すか、そのファイルを `.handoffignore` に書くよう提案する。勝手に消さない |
+| `CONFLICT` | Mac 側が移動後に変わっている。変わったファイルを示し、どちらを残すか利用者に聞く。`--force` は利用者が選んだときだけ使う（Mac 側は退避される） |
+| `ACTION NEEDED ... trust` / `... question with choices` | 移した先のエージェントが確認を求めている。**代わりに答えない**。利用者に `tmux attach -t <名前>` で答えてもらう |
+| `was active ...s ago` | 移し元のセッションがまだ動いている。止めてから再実行する |
+| `is owned by` / `already active` | すでに反対側にある。`handoff status <project>` で状況を示す |
+
+## してはいけないこと
+
+- フォルダ信頼や権限の確認プロンプトに、tmux の send-keys などで代わりに答えること
+- `--force` や `status --repair` を、利用者の明示的な指示なしに使うこと
+- 秘密情報（`.env`、tfstate、tfvars、鍵、トークン）を handoff 以外の方法で送ること
