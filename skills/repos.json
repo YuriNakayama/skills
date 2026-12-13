@@ -36,7 +36,6 @@
         "tdd",
         "test-coverage",
         "typescript-lint",
-        "ui-ux-pro-max",
         "update-codemaps",
         "update-docs",
         "vercel-react-best-practices",
@@ -44,7 +43,6 @@
         "web-design-guidelines"
       ],
       "own": [
-        "frontend-design",
         "research-housekeeping"
       ]
     },
