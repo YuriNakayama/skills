@@ -23,7 +23,7 @@ handoff status
 ### 「このセッションを開発機へ」（side が mac）
 
 1. `handoff push --self --dry-run`
-2. 要約を見せて確認を取る（プロジェクト、セッション名、ファイル数、秘密情報の走査結果）
+2. 要約を見せて確認を取る（プロジェクト、セッション名、ファイル数と大きさ、一緒に送る秘密情報のファイル名）
 3. `handoff push --self`
 4. 出力どおりに報告する（移した先のセッション名、アプリか claude.ai/code で開くこと）。そのあと「以後はこのセッションでは作業しません」と伝え、ターンを終える。このセッションでは以後ファイルを変えない（ガードのフックも止める）
 
@@ -54,8 +54,11 @@ handoff status
 
 | 出力 | 対応 |
 | --- | --- |
-| `secret-like strings found` | 該当の「ファイル:行」を利用者に伝える（値は表示しない）。消すか、そのファイルを `.handoffignore` に書くよう提案する。勝手に消さない |
+| `secrets sent with the project` | プロジェクトと一緒に送る秘密情報のファイル名。dry-run の要約で利用者に示す（値は読まない・表示しない）。送りたくないものがあれば、`.handoffignore` に書くよう提案する |
+| `LARGE` | 送る量が 1GB を超える。取り直せるデータを `.handoffignore` に書くか、利用者が了承すれば `--large` を付けて再実行する |
+| `removed on the devbox` / `removed on the Mac` | 移し元で消したファイルを移し先でも消した。消したものは出力の退避場所に残っている |
 | `CONFLICT` | Mac 側が移動後に変わっている。変わったファイルを示し、どちらを残すか利用者に聞く。`--force` は利用者が選んだときだけ使う（Mac 側は退避される） |
+| `NOT READY: … has not trusted` | 移す前に止まった（何も移していない）。承認や設定は最初にまとめる方針なので、利用者自身の端末で `handoff setup` を一度実行してもらうよう案内する（対話が要るので代わりに実行しない）。どこまで済んでいるかは `handoff setup --check` で自分で確かめる |
 | `ACTION NEEDED ... trust` / `... question with choices` | 移した先のエージェントが確認を求めている。**代わりに答えない**。利用者に `tmux attach -t <名前>` で答えてもらう |
 | `was active ...s ago` | 移し元のセッションがまだ動いている。止めてから再実行する |
 | `is owned by` / `already active` | すでに反対側にある。`handoff status <project>` で状況を示す |
@@ -64,4 +67,5 @@ handoff status
 
 - フォルダ信頼や権限の確認プロンプトに、tmux の send-keys などで代わりに答えること
 - `--force` や `status --repair` を、利用者の明示的な指示なしに使うこと
-- 秘密情報（`.env`、tfstate、tfvars、鍵、トークン）を handoff 以外の方法で送ること
+- 秘密情報（`.env`、tfstate、tfvars、鍵、トークン）を handoff 以外の方法で送ること。秘密情報のファイルの中身を読んだり表示したりすること
+- 移した直後に、キャッシュの作り直し（ログの最後が `prepare: done`）を待たずに依存関係の要る処理を動かすこと
