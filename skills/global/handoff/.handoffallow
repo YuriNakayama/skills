@@ -1,0 +1,5 @@
+# Files whose handoff secret-scan hits are known to be harmless (they are still sent).
+# Paths are relative to this folder (handoff/): the scan patterns, the design doc that explains them, and dummy keys in tests.
+lib/workspace.sh
+references/design.md
+test/*.bats
