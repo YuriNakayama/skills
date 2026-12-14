@@ -1,71 +1,84 @@
 ---
 name: handoff
-description: Move a running agent session (its project files and conversation) between the user's Mac and their remote devbox with the `handoff` command, including moving the current session itself. Use when the user says "このセッションを開発機へ", "リモートに移して", "開発機で続けたい", "Mac に戻して", "ローカルに戻して", "〇〇を開発機へ移して", "〇〇を Mac に戻して", "handoff", "move this session to the devbox/Mac", or asks which sessions are on which machine. Not for copying single files or deploying code.
+description: Move a running agent session (its project files and conversation) between the user's Mac and their remote devbox with the `handoff` command, including moving the current session itself. Use when the user says "このセッションを開発機へ", "リモートに移して", "開発機で続けたい", "Mac に戻して", "ローカルに戻して", "〇〇を開発機へ移して", "〇〇を Mac に戻して", "handoff", "move this session to the devbox/Mac", or asks which sessions are on which machine. Also use it to update `.handoffallow` (files whose secret-scan hits are known to be harmless). Not for copying single files or deploying code.
 ---
 
-# handoff: セッションを Mac と開発機のあいだで移す
+# handoff: move sessions between the Mac and the devbox
 
-`handoff` コマンドは、プロジェクトの作業ツリーと会話記録を移し、移した先で Remote Control 付きで再開する。
-転送は必ず Mac 側で実行される。開発機のセッションは「Mac へ戻す依頼」を置くだけで、Mac の常駐ウォッチャーが拾って転送する。
+The `handoff` command moves a project's working tree and the session's conversation, and resumes the session on the other side with Remote Control.
+Transfers always run on the Mac. A session on the devbox only leaves a "move me back to the Mac" request, and the watcher on the Mac picks it up and does the transfer.
 
-## 最初に確認すること
+Reply to the user in the language they use.
+
+## Check first
 
 ```bash
 handoff status
 ```
 
-1 行目の `side:` で、今いるのが `mac` か `devbox` かが分かる。`command not found` なら、handoff が入っていないと利用者に伝えて終える（Mac では `bin/handoff install`、開発機は Mac から `handoff install-remote`）。
+The first line, `side:`, tells you whether you are on the `mac` or the `devbox`. If you get `command not found`, tell the user that handoff is not installed and stop (on the Mac: `handoff/bin/handoff install` in the remote-workbench repository; for the devbox: `handoff install-remote` on the Mac).
 
-## 依頼ごとの手順
+## Steps for each request
 
-どの手順でも、まず `--dry-run` の結果を利用者に要約して見せ、「実行して」などの返事を得てから本番を実行する。利用者が最初の依頼で「確認なしで」と言っていれば dry-run の確認は省いてよい。
+For every step below, first run it with `--dry-run`, summarize the result for the user, and run it for real only after they say to go ahead. If the user's first request already said not to ask, you may skip the dry-run confirmation.
 
-### 「このセッションを開発機へ」（side が mac）
+### "Move this session to the devbox" (side is mac)
 
 1. `handoff push --self --dry-run`
-2. 要約を見せて確認を取る（プロジェクト、セッション名、ファイル数と大きさ、一緒に送る秘密情報のファイル名）
+2. Show the summary and get a go-ahead (project, session name, number and size of files, names of the secret files sent with the project)
 3. `handoff push --self`
-4. 出力どおりに報告する（移した先のセッション名、アプリか claude.ai/code で開くこと）。そのあと「以後はこのセッションでは作業しません」と伝え、ターンを終える。このセッションでは以後ファイルを変えない（ガードのフックも止める）
+4. Report what the output says (the session name on the other side, and to open it in the Claude app or claude.ai/code). Then say that you will do no more work in this session, and end your turn. Do not change files in this session from now on (the guard hook blocks it too)
 
-### 「このセッションを Mac へ」（side が devbox）
+### "Move this session to the Mac" (side is devbox)
 
-1. `handoff request pull --self`（依頼を置くだけなので dry-run は不要）
-2. 「Mac への移動を依頼しました。Mac が起きていれば 1 分ほどで移ります。移った先は同じ名前のセッションです。」と伝え、**すぐにターンを終える**。これ以上ツールを使わない。Mac 側はこのセッションの記録が止まってから終了させるため、作業を続けると移動が遅れる
+1. `handoff request pull --self` (it only leaves a request, so no dry-run is needed)
+2. Tell the user that the move to the Mac has been requested, that it happens in about a minute while the Mac is awake, and that the session on the Mac has the same name. **End your turn right away.** Use no more tools. The Mac stops this session only after its transcript goes quiet, so working on delays the move
 
-### 「〇〇を開発機へ」「〇〇を Mac に戻して」（side が mac。操作用セッションなど）
+### "Move X to the devbox" / "Move X back to the Mac" (side is mac, e.g. the control session)
 
-- 〇〇にはプロジェクト名（`~/project` 直下のディレクトリ名）か、アプリに出るセッション名を渡す
-- 開発機へ: `handoff push "〇〇" --dry-run` → 確認 → `handoff push "〇〇"`
-- Mac へ: `handoff pull "〇〇" --dry-run` → 確認 → `handoff pull "〇〇"`
-- 移し元のセッションが動いている（直近 30 秒に更新がある）と push は止まる。止めてもらってから再実行する
+- X is a project folder (absolute, or relative to `~/project`) or a session name shown in the app
+- To the devbox: `handoff push "X" --dry-run` → confirm → `handoff push "X"`
+- To the Mac: `handoff pull "X" --dry-run` → confirm → `handoff pull "X"`
+- push stops if the source session is still active (updated within the last 30 seconds). Ask the user to stop it, then retry
 
-### side が devbox で、ほかのセッションを移したいと言われたとき
+### Asked to move another session while side is devbox
 
-開発機からは Mac に届かないため、ここでは実行できない。スマホなら Mac の操作用セッション「workbench」に頼むよう案内する。
+It cannot be done here: the devbox cannot reach the Mac. If the user is on their phone, point them to the control session "workbench" on the Mac.
 
-## 移した後の Remote Control
+### Taking scan hits off the list (updating .handoffallow)
 
-移した先のセッションは、元のセッションと同じ claude.ai/code の接続先に再接続する。元のセッション（Mac のデスクトップアプリのセッション）の Remote Control がつながったままだと、元の方が応答し続け、claude.ai/code やスマホから移した先を操作できない。
+`secrets sent with the project` may list files that are not real secrets, such as dummy keys in tests or the definitions of the scan patterns.
 
-- push の後、元のセッションの Remote Control を切る。デスクトップアプリのセッション管理のツール（Remote Control の切り替え）が使えればそれで切り、使えなければ利用者に、デスクトップアプリでそのセッションの Remote Control を切ってもらう
-- 自分自身を移した場合（`--self`）も同じ。自分の Remote Control を切ると、利用者はスマホからこのセッションに戻れなくなるが、移した先が同じ名前で出る
+1. Show the user only the file names on the list and ask which ones are not real secrets. Do not read or show their contents
+2. Pass only the files the user called harmless to `handoff allowlist add <file>...`, run from the project folder. Each entry goes into the nearest `.handoffallow` above the file, as a path relative to that file's folder (one is created at the project root if there is none)
+   - For files inside a folder that travels on its own (such as a skill folder), use `--in <that folder>` so the entry is written to that folder's `.handoffallow`
+3. Run `handoff allowlist show` to confirm the files are off the list and to see what is still listed, and report it
+4. Tell the user to commit the changed `.handoffallow` with the project (commit it if they ask)
+5. To take an entry out again: `handoff allowlist remove <file>...`
 
-## 出力の読み方と対応
+Do not edit `.handoffallow` by hand. To add a pattern (such as `test/*.bats`), confirm its scope with the user first, then edit the file directly.
 
-| 出力 | 対応 |
+## Remote Control after a move
+
+The session on the other side reconnects to the same claude.ai/code session as the original. If the original session (the Mac desktop app session) still has Remote Control on, the original keeps answering, and the moved session cannot be reached from claude.ai/code or the phone.
+
+- After a push, turn off Remote Control of the original session. Use the desktop app's session tools (the Remote Control switch) if you have them; otherwise ask the user to turn it off for that session in the desktop app
+- The same applies when you moved yourself (`--self`). Once your Remote Control is off, the user can no longer reach this session from the phone, but the moved session appears under the same name
+
+## Reading the output
+
+| Output | What to do |
 | --- | --- |
-| `secrets sent with the project` | プロジェクトと一緒に送る秘密情報のファイル名。dry-run の要約で利用者に示す（値は読まない・表示しない）。送りたくないものがあれば、`.handoffignore` に書くよう提案する |
-| `LARGE` | 送る量が 1GB を超える。取り直せるデータを `.handoffignore` に書くか、利用者が了承すれば `--large` を付けて再実行する |
-| `removed on the devbox` / `removed on the Mac` | 移し元で消したファイルを移し先でも消した。消したものは出力の退避場所に残っている |
-| `CONFLICT` | Mac 側が移動後に変わっている。変わったファイルを示し、どちらを残すか利用者に聞く。`--force` は利用者が選んだときだけ使う（Mac 側は退避される） |
-| `NOT READY: … has not trusted` | 移す前に止まった（何も移していない）。承認や設定は最初にまとめる方針なので、利用者自身の端末で `handoff setup` を一度実行してもらうよう案内する（対話が要るので代わりに実行しない）。どこまで済んでいるかは `handoff setup --check` で自分で確かめる |
-| `ACTION NEEDED ... trust` / `... question with choices` | 移した先のエージェントが確認を求めている。**代わりに答えない**。利用者に `tmux attach -t <名前>` で答えてもらう |
-| `was active ...s ago` | 移し元のセッションがまだ動いている。止めてから再実行する |
-| `is owned by` / `already active` | すでに反対側にある。`handoff status <project>` で状況を示す |
+| `secrets sent with the project` | Names of the secret files sent with the project. Show them in the dry-run summary (do not read or show their values). If the user does not want a file sent, suggest adding it to `.handoffignore`. Take files that are not real secrets off the list as in "Taking scan hits off the list" |
+| `LARGE` | More than 1 GB would be sent. Add data that can be fetched again to `.handoffignore`, or re-run with `--large` if the user agrees |
+| `removed on the devbox` / `removed on the Mac` | Files deleted on the source side were deleted on the other side too. They are kept in the backup location the output shows |
+| `CONFLICT` | The Mac copy changed after the move. Show the changed files and ask the user which side to keep. Use `--force` only when the user chooses it (the Mac copy is backed up) |
+| `NOT READY: … has not trusted` | Stopped before moving anything. Approvals and settings are meant to be done up front, so ask the user to run `handoff setup` once in their own terminal (it is interactive; do not run it for them). Check what is already done with `handoff setup --check` |
+| `ACTION NEEDED ... trust` / `... question with choices` | The agent on the other side is asking for a confirmation. Do not answer it on the user's behalf. Ask the user to answer it with `tmux attach -t <name>`. To avoid it next time, the user can trust the folder before moving with `handoff trust <folder>` |
+| `was active ...s ago` | The source session is still active. Stop it, then retry |
+| `is owned by` / `already active` | The project is already on the other side. Show the state with `handoff status <project>` |
 
-## してはいけないこと
+## Do not
 
-- フォルダ信頼や権限の確認プロンプトに、tmux の send-keys などで代わりに答えること
-- `--force` や `status --repair` を、利用者の明示的な指示なしに使うこと
-- 秘密情報（`.env`、tfstate、tfvars、鍵、トークン）を handoff 以外の方法で送ること。秘密情報のファイルの中身を読んだり表示したりすること
-- 移した直後に、キャッシュの作り直し（ログの最後が `prepare: done`）を待たずに依存関係の要る処理を動かすこと
+- Send secrets (`.env`, tfstate, tfvars, keys, tokens) by any other means than handoff. Read or show the contents of secret files
+- Run anything that needs dependencies right after a move before the caches are rebuilt (the last line of the log is `prepare: done`)
