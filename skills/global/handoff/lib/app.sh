@@ -9,6 +9,9 @@
 # compact にそえる指示。要約の形は公式に任せ、残してほしい観点だけを書く
 HANDOFF_COMPACT_PROMPT="${HANDOFF_COMPACT_PROMPT:-Summarize this as a handoff for continuing the work in a new session on the devbox (Lightsail). Be sure to keep the instructions from the user and the decisions made, the unfinished work and the next steps, and the paths of the files being worked on.}"
 
+# app_session_title <元のセッション名>: 開発機の新しいセッションに付ける名前。アプリの一覧で元のセッションと見分ける
+app_session_title() { printf '%s (devbox)\n' "$1"; }
+
 inbox_dir() { printf '%s/inbox/%s\n' "$HANDOFF_STATE_DIR" "$(state_key "$1")"; }
 
 # inbox_set <project> <subdir> <source sid> <source name> <from dir>: 受け取り箱の meta.json を書く（未使用にする）
@@ -81,7 +84,9 @@ push_app() {
   echo "inbox: $idir"
   echo "prepare: rebuilding caches on the devbox (log: $(remote_handoff _prepare-bg "$P"))"
   echo "open-session: host=$HANDOFF_REMOTE_HOST cwd=$rd$SUB"
-  echo "Open a new session in the desktop app with the SSH connection '$HANDOFF_REMOTE_HOST' in $rd$SUB. The summary is loaded when it starts."
+  echo "session-title: $(app_session_title "$SNAME")"
+  echo "Open a new session in the desktop app with the SSH connection '$HANDOFF_REMOTE_HOST' in $rd$SUB, titled as above, and turn its Remote Control on. The summary is loaded when it starts."
+  echo "Where to find it: the desktop app's session list (on the Mac), and the Claude app on the phone or claude.ai/code once Remote Control is on."
   echo "The session on the Mac stays; archive it once the new session has picked up the work."
 }
 

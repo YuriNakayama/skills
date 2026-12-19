@@ -30,16 +30,39 @@ agent_current_session() {
   fi
 }
 
-# セッション ID から、そのセッションの最後の cwd を返す（移した後は、移した先の cwd になる）
+# セッション ID から、そのセッションの作業場所（会話記録が置かれている cwd）を返す。
+# 会話記録は起動した場所の下に置かれ、セッションの中で cd しても動かない。記録の cwd は cd で変わるので、
+# 置き場所のディレクトリ名と一致する cwd を選ぶ（移した後は、移した先の cwd が一致する）。
+# 一致するものが無ければ（移した直後で、移す前の cwd しか無いときなど）、最後の cwd を返す
 agent_cwd_of() {
-  local f
+  local f dir c last=""
   for f in "$(agent_projects_dir)"/*/"$1".jsonl; do
     [ -f "$f" ] || continue
-    { grep '"cwd":"' "$f" || true; } | tail -1 | jq -r '.cwd // empty'
+    dir="$(basename "$(dirname "$f")")"
+    while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      last="$c"
+      if [ "$(agent_encode_cwd "$c")" = "$dir" ]; then printf '%s\n' "$c"; return 0; fi
+    done <<EOF
+$({ grep -o '"cwd":"[^"]*"' "$f" || true; } | LC_ALL=C sort -u | sed 's/^"cwd":"//; s/"$//')
+EOF
+    [ -z "$last" ] || printf '%s\n' "$({ grep '"cwd":"' "$f" || true; } | tail -1 | jq -r '.cwd // empty')"
     return 0
   done
   return 1
 }
+
+# セッションがデスクトップアプリで動いているか（会話記録の最後の entrypoint で判断する）
+agent_is_app_session() {
+  local f e
+  f="$(agent_transcript "$1" "$2")"
+  [ -f "$f" ] || return 1
+  e="$({ grep -o '"entrypoint":"[^"]*"' "$f" || true; } | tail -1)"
+  [ "$e" = '"entrypoint":"claude-desktop"' ]
+}
+
+# この handoff を実行しているのがデスクトップアプリのセッションか（アプリのセッション開始ツールを使えるか）
+agent_running_in_app() { [ "${CLAUDE_CODE_ENTRYPOINT:-}" = claude-desktop ]; }
 
 # セッションの表示名。利用者・アプリが付けた名前を優先し、無ければ自動の名前
 agent_session_title() {
@@ -57,7 +80,7 @@ agent_find_by_name() {
     [ -n "$f" ] || continue
     grep -qF "$name" "$f" || continue
     id="$(basename "$f" .jsonl)"
-    cwd="$({ grep '"cwd":"' "$f" || true; } | tail -1 | jq -r '.cwd // empty')"
+    cwd="$(agent_cwd_of "$id")"
     [ -n "$cwd" ] || continue
     if [ "$(agent_session_title "$cwd" "$id")" = "$name" ]; then
       printf '%s\t%s\n' "$id" "$cwd"

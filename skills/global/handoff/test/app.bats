@@ -16,7 +16,7 @@ setup() {
   export HANDOFF_REMOTE_ROOT="$T/dev/work"
   export HANDOFF_NO_START=1
   export HANDOFF_IDLE_SEC=0
-  unset CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR HANDOFF_STATE_DIR HANDOFF_VIA
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR HANDOFF_STATE_DIR HANDOFF_VIA CLAUDE_CODE_ENTRYPOINT
   mkdir -p "$HOME" "$HANDOFF_REMOTE_HOME" "$HANDOFF_ROOT" "$HANDOFF_REMOTE_ROOT"
 
   P=app_proj
@@ -87,6 +87,9 @@ INBOX() { printf '%s/.local/state/workbench/handoff/inbox/%s\n' "$HANDOFF_REMOTE
   run "$H" push "$P" --via app
   [ "$status" -eq 0 ]
   [[ "$output" == *"open-session: host=local cwd=$RD"* ]]
+  # 新しいセッションの名前と、どこから開けるかを知らせる
+  [[ "$output" == *"session-title: アプリのセッション (devbox)"* ]]
+  [[ "$output" == *"Where to find it: the desktop app's session list"* ]]
   [ -f "$RD/src/main.py" ]
   # 秘密情報も作業ツリーと一緒に送り、名前だけを示す。フォルダは本人だけが読める
   [ -f "$RD/.env" ]
@@ -110,7 +113,8 @@ INBOX() { printf '%s/.local/state/workbench/handoff/inbox/%s\n' "$HANDOFF_REMOTE
 @test "push --via app --dry-run makes no copy" {
   run "$H" push "$P" --via app --dry-run
   [ "$status" -eq 0 ]
-  [[ "$output" == *"new session in the desktop app"* ]]
+  [[ "$output" == *"new SSH session 'local' in the desktop app"* ]]
+  [[ "$output" == *"via:     app (given with --via"* ]]
   [ ! -e "$SD/bbbbbbbb-2222-3333-4444-555555555555.jsonl" ]
   [ ! -e "$RD" ]
 }
@@ -125,6 +129,40 @@ INBOX() { printf '%s/.local/state/workbench/handoff/inbox/%s\n' "$HANDOFF_REMOTE
   [ ! -e "$SD/bbbbbbbb-2222-3333-4444-555555555555.jsonl" ]
   run "$H" push "$P" --via app --allow-transcript-hits
   [ "$status" -eq 0 ]
+}
+
+# mark_app_session: 元の会話記録を、デスクトップアプリのセッションのものにする
+mark_app_session() {
+  printf '{"type":"user","cwd":"%s","sessionId":"%s","entrypoint":"claude-desktop","message":{"role":"user","content":"続き"}}\n' "$LD" "$SID" >> "$SD/$SID.jsonl"
+}
+
+@test "push picks the app way for a desktop app session run from the desktop app" {
+  mark_app_session
+  CLAUDE_CODE_ENTRYPOINT=claude-desktop run "$H" push "$P" --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"via:     app (auto: a desktop app session, run from the desktop app)"* ]]
+}
+
+@test "push picks the tmux way for a CLI session, or when run outside the desktop app" {
+  CLAUDE_CODE_ENTRYPOINT=claude-desktop run "$H" push "$P" --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"via:     tmux (auto: the session is not a desktop app session)"* ]]
+  mark_app_session
+  CLAUDE_CODE_ENTRYPOINT=cli run "$H" push "$P" --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"via:     tmux (auto: run outside the desktop app"* ]]
+  # 設定で方式を決めていれば、それに従う
+  CLAUDE_CODE_ENTRYPOINT=claude-desktop HANDOFF_VIA=tmux run "$H" push "$P" --dry-run
+  [[ "$output" == *"via:     tmux (given with --via or HANDOFF_VIA)"* ]]
+}
+
+@test "push --self from the desktop app goes the app way without --via" {
+  mark_app_session
+  cd "$LD/src"
+  CLAUDE_CODE_ENTRYPOINT=claude-desktop CLAUDE_CODE_SESSION_ID="$SID" run "$H" push --self
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"open-session: host=local cwd=$RD"* ]]
+  [ -f "$(INBOX "$P")/transcript.jsonl" ]
 }
 
 @test "session-start loads only what follows the last compact, once, at startup" {

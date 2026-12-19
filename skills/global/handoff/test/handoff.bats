@@ -16,7 +16,7 @@ setup() {
   export HANDOFF_NO_START=1
   export HANDOFF_IDLE_SEC=0
   export HANDOFF_IDLE_TIMEOUT=5
-  unset CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR HANDOFF_STATE_DIR
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR HANDOFF_STATE_DIR HANDOFF_VIA CLAUDE_CODE_ENTRYPOINT
   mkdir -p "$HOME" "$HANDOFF_REMOTE_HOME" "$HANDOFF_ROOT" "$HANDOFF_REMOTE_ROOT"
 
   P=my_proj
@@ -239,6 +239,37 @@ on_devbox() {
   CLAUDE_CODE_SESSION_ID="$SID" HANDOFF_IDLE_SEC=3600 run "$H" push --self
   [ "$status" -eq 0 ]
   [ -f "$RD/src/main.py" ]
+}
+
+@test "push --self finds the transcript of a session that cd'd into a git repository below where it was opened" {
+  # 01_kaggle（git でない）で開き、その下の git リポジトリ gga に cd したセッション
+  K="$HANDOFF_ROOT/kaggle"
+  mkdir -p "$K/gga/backend"
+  git -C "$K/gga" init -q
+  echo 'x' > "$K/gga/backend/a.py"
+  S5=55555555-2222-3333-4444-555555555555
+  make_transcript "$HOME" "$K" "$S5" "親フォルダのセッション"
+  d="$HOME/.claude/projects/$(enc "$K")"
+  printf '{"type":"user","cwd":"%s","sessionId":"%s","message":"cd"}\n' "$K/gga" "$S5" >> "$d/$S5.jsonl"
+  printf '{"type":"user","cwd":"%s","sessionId":"%s","message":"cd"}\n' "$K/gga/backend" "$S5" >> "$d/$S5.jsonl"
+  cd "$K/gga/backend"
+  CLAUDE_CODE_SESSION_ID="$S5" run "$H" push --self --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"project: kaggle"* ]]
+  [[ "$output" == *"session: 親フォルダのセッション ($S5)"* ]]
+}
+
+@test "a session opened at the top of a repository and cd'd into a subfolder is found by name" {
+  G="$HANDOFF_ROOT/repo2"
+  mkdir -p "$G/sub"
+  git -C "$G" init -q
+  S6=66666666-2222-3333-4444-555555555555
+  make_transcript "$HOME" "$G" "$S6" "最上位のセッション"
+  printf '{"type":"user","cwd":"%s","sessionId":"%s","message":"cd"}\n' "$G/sub" "$S6" >> "$HOME/.claude/projects/$(enc "$G")/$S6.jsonl"
+  echo "{\"projects\":{\"$HANDOFF_REMOTE_ROOT/repo2\":{\"hasTrustDialogAccepted\":true}}}" > "$HANDOFF_REMOTE_HOME/.claude.json"
+  run "$H" push "最上位のセッション"
+  [ "$status" -eq 0 ]
+  [ -f "$HANDOFF_REMOTE_HOME/.claude/projects/$(enc "$HANDOFF_REMOTE_ROOT/repo2")/$S6.jsonl" ]
 }
 
 @test "a second push is refused while the devbox owns the project" {

@@ -32,9 +32,11 @@ usage:
   handoff push <folder|session name> [--session ID] [--large] [--dry-run]
                                                     Mac -> devbox (run on the Mac)
   handoff push --self [--large] [--dry-run]         move this session itself to the devbox (run on the Mac)
-  handoff push ... --via app [--allow-transcript-hits]
-                                                    app way: send a compacted copy and continue in a new
-                                                    SSH session of the desktop app
+  handoff push ... [--via auto|app|tmux] [--allow-transcript-hits]
+                                                    app: send a compacted copy and continue in a new
+                                                    SSH session of the desktop app; tmux: resume the
+                                                    whole conversation in tmux; auto (default): app for a
+                                                    desktop app session run from the desktop app
   handoff pull <folder|session name> [--session ID] [--force] [--dry-run]
                                                     devbox -> Mac (run on the Mac)
   handoff request pull --self                       ask for this session to be moved back to the Mac (run on the devbox)
@@ -220,6 +222,19 @@ session_cwd() {
   SUB="${SCWD#"$1"}"
 }
 
+# choose_via: --via auto のときの方式を CHOSEN_VIA に、理由を CHOSEN_WHY に入れる
+# アプリ方式は、移し元がアプリのセッションで、かつ実行しているのもアプリのセッション（SSH の新しい
+# セッションを開くツールを持つ）のときだけ。それ以外（tmux の操作用セッションや CLI のセッション）は tmux 方式
+choose_via() {
+  if ! agent_is_app_session "$SCWD" "$SID"; then
+    CHOSEN_VIA=tmux; CHOSEN_WHY="auto: the session is not a desktop app session"
+  elif ! agent_running_in_app; then
+    CHOSEN_VIA=tmux; CHOSEN_WHY="auto: run outside the desktop app, which cannot open the SSH session"
+  else
+    CHOSEN_VIA=app; CHOSEN_WHY="auto: a desktop app session, run from the desktop app"
+  fi
+}
+
 remote_owner() {
   remote_handoff _manifest "$1" | jq -r '.owner // empty' 2>/dev/null || true
 }
@@ -228,7 +243,7 @@ remote_owner() {
 # push: Mac → 開発機
 
 cmd_push() {
-  local target="" sid="" self=0 dry=0 large=0 via="${HANDOFF_VIA:-tmux}" allow_hits=0
+  local target="" sid="" self=0 dry=0 large=0 via="${HANDOFF_VIA:-auto}" allow_hits=0 why=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --self) self=1 ;;
@@ -244,9 +259,14 @@ cmd_push() {
     shift
   done
   need_remote
-  case "$via" in app|tmux) ;; *) die "--via must be app or tmux" ;; esac
+  case "$via" in app|tmux|auto) ;; *) die "--via must be app, tmux or auto" ;; esac
   [ "$self" = 1 ] || [ -n "$target" ] || die "give a folder or session name, or --self"
   resolve_local_target "$target" "$sid" "$self"
+  if [ "$via" = auto ]; then
+    choose_via; via="$CHOSEN_VIA"; why="$CHOSEN_WHY"
+  else
+    why="given with --via or HANDOFF_VIA"
+  fi
 
   local ld="$HANDOFF_ROOT/$P" rd="$HANDOFF_REMOTE_ROOT/$P" t lown rown age secrets bytes rhome res ts trash n
   t="$(tmux_name "$P")"
@@ -263,8 +283,9 @@ cmd_push() {
   echo "project: $P"
   echo "session: $SNAME ($SID)"
   echo "from:    mac:$ld"
-  if [ "$via" = app ]; then echo "to:      devbox:$rd (new session in the desktop app, compacted)"
-  else echo "to:      devbox:$rd (tmux '$t')"; fi
+  if [ "$via" = app ]; then echo "to:      devbox:$rd$SUB (new SSH session '$HANDOFF_REMOTE_HOST' in the desktop app, conversation compacted)"
+  else echo "to:      devbox:$rd$SUB (tmux '$t', the whole conversation; not shown in the desktop app's session list)"; fi
+  echo "via:     $via ($why)"
   echo "files:   $(tree_summary "$ld") (caches such as .venv and node_modules are not sent)"
   if [ "$(trust_state_remote "$P")" = untrusted ]; then
     # 移す途中で止まらないよう、移す前に止める（信頼は handoff setup でまとめて済ませる）
@@ -329,10 +350,18 @@ report_secrets() {
   printf '%s\n' "$1" | sed 's/^/  /'
 }
 
+# remote_attach_hint <where> <tmux>: Mac の端末から tmux の会話を見るコマンド
+remote_attach_hint() {
+  if [ "$1" = devbox ]; then printf 'ssh -t %s tmux attach -t %s\n' "$HANDOFF_REMOTE_HOST" "$2"
+  else printf 'tmux attach -t %s\n' "$2"; fi
+}
+
 report_start() {
   local res="$1" where="$2" t="$3" name="$4"
   case "$res" in
-    started) echo "resumed on $where as '$name' (Remote Control). Open it from the Claude app or claude.ai/code." ;;
+    started)
+      echo "resumed on $where as '$name' (Remote Control, tmux '$t')."
+      echo "Where to find it: the Claude app on the phone or claude.ai/code, under '$name'. It is not in the desktop app's session list on the Mac; to watch it from the Mac, run: $(remote_attach_hint "$where" "$t")" ;;
     skipped) echo "not resumed (HANDOFF_NO_START)" ;;
     menu-prompt) echo "ACTION NEEDED: the agent on $where is showing a question with choices. Answer it yourself: tmux attach -t $t" ;;
     trust-prompt) echo "ACTION NEEDED: the agent on $where is asking whether to trust the folder. Answer it yourself: tmux attach -t $t" ;;
