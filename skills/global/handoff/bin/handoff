@@ -33,10 +33,10 @@ usage:
                                                     Mac -> devbox (run on the Mac)
   handoff push --self [--large] [--dry-run]         move this session itself to the devbox (run on the Mac)
   handoff push ... [--via auto|app|tmux] [--allow-transcript-hits]
-                                                    app: send a compacted copy and continue in a new
-                                                    SSH session of the desktop app; tmux: resume the
-                                                    whole conversation in tmux; auto (default): app for a
-                                                    desktop app session run from the desktop app
+                                                    app: send a compacted copy and continue in a new SSH
+                                                    session of the desktop app. tmux: resume in tmux on the
+                                                    devbox. auto (default): app for a desktop app session
+                                                    when run from the desktop app, tmux otherwise
   handoff pull <folder|session name> [--session ID] [--force] [--dry-run]
                                                     devbox -> Mac (run on the Mac)
   handoff request pull --self                       ask for this session to be moved back to the Mac (run on the devbox)
@@ -180,14 +180,15 @@ cmd__inbox_set() { inbox_set "$@"; }
 # 引数から P（移す単位。root からの相対パス）、SID、SNAME を決める（Mac 側の push 用）
 # target はフォルダ（絶対パスか root からの相対パス）か、セッション名
 resolve_local_target() {
-  local target="$1" sid="$2" self="$3" found cwd rel line
+  local target="$1" sid="$2" self="$3" found cwd rel line named=0
   if [ "$self" = 1 ]; then
     SID="$(agent_current_session "$PWD")" || die "cannot find this session's transcript"
     cwd="$(agent_cwd_of "$SID" 2>/dev/null || true)"
     case "$cwd/" in "$HANDOFF_ROOT"/?*) [ -d "$cwd" ] || cwd="$PWD" ;; *) cwd="$PWD" ;; esac
-    P="$(unit_of_dir "$cwd")" || die "this session ($cwd) is not inside $HANDOFF_ROOT, or is the root itself"
+    P="$(session_unit "$SID" "$cwd")" || die "this session ($cwd) is not inside $HANDOFF_ROOT, or is the root itself"
   elif rel="$(rel_of_path "$target")"; then
     P="$(unit_of_dir "$HANDOFF_ROOT/$rel")" || die "cannot move $target"
+    named=1
     if [ -n "$sid" ]; then SID="$sid"
     else SID="$(agent_latest_session "$HANDOFF_ROOT/$rel")" || die "no session found in $target"; fi
   else
@@ -203,13 +204,64 @@ EOF
     [ -n "$found" ] || die "no folder under $HANDOFF_ROOT or session named '$target' (a session opened in $HANDOFF_ROOT itself cannot be moved)"
     SID="${found%%	*}"
     cwd="${found#*	}"
-    P="$(unit_of_dir "$cwd")"
+    P="$(session_unit "$SID" "$cwd")" || die "cannot move session '$target' ($cwd)"
   fi
   check_project_name "$P"
+  # 会話記録は、セッションを始めた場所の名前のフォルダにある。作業中に cd した先（P）からは引かない
+  agent_transcript_of "$SID" >/dev/null || die "transcript not found: $SID (no $SID.jsonl under $(agent_projects_dir))"
+  TCWD="$(agent_start_cwd "$SID")" || die "cannot tell where session $SID was started (no cwd in its transcript)"
   session_cwd "$HANDOFF_ROOT/$P" "$SID"
-  [ -f "$(agent_transcript "$SCWD" "$SID")" ] || die "transcript not found: $SID (project $P)"
-  SNAME="$(agent_session_title "$SCWD" "$SID")"
+  [ "$named" = 1 ] || refuse_parent_of_repos "$P"
+  SNAME="$(agent_session_title "$TCWD" "$SID")"
   [ -n "$SNAME" ] || SNAME="$P"
+}
+
+# session_unit <sid> <今の cwd>: セッションから移す単位を決める（design.md 4 章「移す単位」）。
+# 基本は、セッションを始めた場所の単位（git の中ならリポジトリの最上位、そうでなければ始めたフォルダ）。
+# ただし、git でないフォルダで始めて、その中の git リポジトリへ cd して作業しているなら、そのリポジトリにする
+session_unit() {
+  local start top_now top_start
+  start="$(agent_start_cwd "$1" 2>/dev/null || true)"
+  case "$start/" in "$HANDOFF_ROOT"/?*) [ -d "$start" ] || start="" ;; *) start="" ;; esac
+  [ -n "$start" ] || { unit_of_dir "$2"; return; }
+  top_now="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null || true)"
+  top_start="$(git -C "$start" rev-parse --show-toplevel 2>/dev/null || true)"
+  if [ -n "$top_now" ] && [ "$top_now" != "$top_start" ]; then
+    case "$(cd "$2" && pwd -P)/" in
+      "$(cd "$start" && pwd -P)"/?*) unit_of_dir "$2"; return ;;
+    esac
+  fi
+  unit_of_dir "$start"
+}
+
+# refuse_parent_of_repos <project>: 推し量った単位が「git でないフォルダの中に git リポジトリがある」形なら止める。
+# 親ごと移すと、関係のないリポジトリと秘密情報まで送ってしまう（01_kaggle で 3 リポジトリ・22 ファイル）。
+# 移すフォルダは利用者がフォルダ名で決める（フォルダを名指しした push はこの確認をしない）
+refuse_parent_of_repos() {
+  local d="$HANDOFF_ROOT/$1" repos
+  [ -e "$d/.git" ] && return 0
+  repos="$(find "$d" -mindepth 2 -maxdepth 4 -name .git \( -type d -o -type f \) \
+    -not -path '*/node_modules/*' -not -path '*/.venv/*' 2>/dev/null \
+    | sed "s|^$d/||; s|/\.git\$||" | LC_ALL=C sort | tr '\n' ' ')"
+  [ -n "$repos" ] || return 0
+  echo "STOPPED: session '$SID' works in $1, which is not a git repository but holds git repositories: $repos" >&2
+  echo "Moving $1 would send all of them, with their secret files. Nothing was moved." >&2
+  echo "Name the folder to move, and continue there:" >&2
+  echo "  just the repository:  handoff push $1/<repository> --session $SID [--via ...]" >&2
+  echo "  the whole folder:     handoff push $1 --session $SID [--via ...]" >&2
+  exit 1
+}
+
+# pick_via <requested> <self>: 方式を決める。app / tmux の指定はそのまま使う。
+# auto（既定）は、移すセッションがデスクトップアプリのもので、かつ handoff をデスクトップアプリのセッションが
+# 実行しているときに app（移した先もアプリの Code タブに出る）。それ以外は tmux（CLI・tmux・スマホからの経路）
+pick_via() {
+  case "$1" in
+    app|tmux) printf '%s\n' "$1"; return 0 ;;
+    auto|"") ;;
+    *) die "--via must be auto, app or tmux" ;;
+  esac
+  if [ "$(agent_origin "$SID" "$2")" = desktop ] && agent_caller_is_app; then echo app; else echo tmux; fi
 }
 
 # session_cwd <project dir> <sid>: セッションを始めた場所 SCWD と、プロジェクトからの相対 SUB を決める
@@ -222,19 +274,6 @@ session_cwd() {
   SUB="${SCWD#"$1"}"
 }
 
-# choose_via: --via auto のときの方式を CHOSEN_VIA に、理由を CHOSEN_WHY に入れる
-# アプリ方式は、移し元がアプリのセッションで、かつ実行しているのもアプリのセッション（SSH の新しい
-# セッションを開くツールを持つ）のときだけ。それ以外（tmux の操作用セッションや CLI のセッション）は tmux 方式
-choose_via() {
-  if ! agent_is_app_session "$SCWD" "$SID"; then
-    CHOSEN_VIA=tmux; CHOSEN_WHY="auto: the session is not a desktop app session"
-  elif ! agent_running_in_app; then
-    CHOSEN_VIA=tmux; CHOSEN_WHY="auto: run outside the desktop app, which cannot open the SSH session"
-  else
-    CHOSEN_VIA=app; CHOSEN_WHY="auto: a desktop app session, run from the desktop app"
-  fi
-}
-
 remote_owner() {
   remote_handoff _manifest "$1" | jq -r '.owner // empty' 2>/dev/null || true
 }
@@ -243,7 +282,7 @@ remote_owner() {
 # push: Mac → 開発機
 
 cmd_push() {
-  local target="" sid="" self=0 dry=0 large=0 via="${HANDOFF_VIA:-auto}" allow_hits=0 why=""
+  local target="" sid="" self=0 dry=0 large=0 via="${HANDOFF_VIA:-auto}" allow_hits=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --self) self=1 ;;
@@ -259,14 +298,11 @@ cmd_push() {
     shift
   done
   need_remote
-  case "$via" in app|tmux|auto) ;; *) die "--via must be app, tmux or auto" ;; esac
+  case "$via" in auto|app|tmux) ;; *) die "--via must be auto, app or tmux" ;; esac
   [ "$self" = 1 ] || [ -n "$target" ] || die "give a folder or session name, or --self"
   resolve_local_target "$target" "$sid" "$self"
-  if [ "$via" = auto ]; then
-    choose_via; via="$CHOSEN_VIA"; why="$CHOSEN_WHY"
-  else
-    why="given with --via or HANDOFF_VIA"
-  fi
+  local asked="$via"
+  via="$(pick_via "$via" "$self")"
 
   local ld="$HANDOFF_ROOT/$P" rd="$HANDOFF_REMOTE_ROOT/$P" t lown rown age secrets bytes rhome res ts trash n
   t="$(tmux_name "$P")"
@@ -276,16 +312,19 @@ cmd_push() {
   case "$rown" in devbox|moving) die "$P is already active on the devbox (owner '$rown')";; esac
 
   if [ "$self" = 0 ]; then
-    age="$(agent_idle_age "$SCWD" "$SID")"
+    age="$(agent_idle_age "$TCWD" "$SID")"
     [ "$age" -ge "$HANDOFF_IDLE_SEC" ] || die "session '$SNAME' was active ${age}s ago. Stop it (or wait) and retry"
   fi
 
   echo "project: $P"
   echo "session: $SNAME ($SID)"
   echo "from:    mac:$ld"
-  if [ "$via" = app ]; then echo "to:      devbox:$rd$SUB (new SSH session '$HANDOFF_REMOTE_HOST' in the desktop app, conversation compacted)"
-  else echo "to:      devbox:$rd$SUB (tmux '$t', the whole conversation; not shown in the desktop app's session list)"; fi
-  echo "via:     $via ($why)"
+  if [ "$via" = app ]; then echo "to:      devbox:$rd$SUB (new session in the desktop app, compacted)"
+  else echo "to:      devbox:$rd$SUB (tmux '$t')"; fi
+  echo "via:     $via ($(via_reason "$asked" "$self"))"
+  if [ "$via" = tmux ] && [ "$(agent_origin "$SID" "$self")" = desktop ]; then
+    echo "NOTE: this is a desktop app session, but it will continue in tmux on the devbox. It will not appear in the desktop app's session list; open it from claude.ai/code or the phone. To keep it in the desktop app, run handoff push from a desktop app session (or with --via app there)."
+  fi
   echo "files:   $(tree_summary "$ld") (caches such as .venv and node_modules are not sent)"
   if [ "$(trust_state_remote "$P")" = untrusted ]; then
     # 移す途中で止まらないよう、移す前に止める（信頼は handoff setup でまとめて済ませる）
@@ -312,7 +351,7 @@ cmd_push() {
   remote "mkdir -p $(sq "$rhome/.claude/projects/$(agent_encode_cwd "$rd$SUB")")"
   push_tree "$ld" "$rd" "$rhome"
   local sdir rsdir
-  sdir="$(agent_session_dir "$SCWD")"
+  sdir="$(dirname "$(agent_transcript "$TCWD" "$SID")")"
   rsdir="$rhome/.claude/projects/$(agent_encode_cwd "$rd$SUB")"
   rsync -a "$sdir/$SID.jsonl" "$(rpath "$rsdir")/"
   if [ -d "$sdir/$SID" ]; then rsync -a "$sdir/$SID" "$(rpath "$rsdir")/"; fi
@@ -324,6 +363,17 @@ cmd_push() {
   echo "moved: $P is now owned by the devbox"
   report_start "$res" devbox "$t" "$SNAME"
   echo "NOTE: if the session on the Mac has Remote Control on, turn it off. Both copies use the same claude.ai/code session, and the Mac copy would keep answering there."
+}
+
+# via_reason <requested> <self>: 方式を選んだ理由（要約に出す）
+via_reason() {
+  case "$1" in
+    app|tmux) echo "given with --via or HANDOFF_VIA" ;;
+    *)
+      if [ "$(agent_origin "$SID" "$2")" != desktop ]; then echo "a CLI or tmux session"
+      elif agent_caller_is_app; then echo "a desktop app session"
+      else echo "a desktop app session, but handoff is not run from the desktop app, which is needed to open the new session"; fi ;;
+  esac
 }
 
 # push_tree <Mac のプロジェクト> <開発機のプロジェクト> <開発機のホーム>: 作業ツリーを開発機へ写す

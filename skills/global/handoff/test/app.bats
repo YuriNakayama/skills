@@ -16,7 +16,7 @@ setup() {
   export HANDOFF_REMOTE_ROOT="$T/dev/work"
   export HANDOFF_NO_START=1
   export HANDOFF_IDLE_SEC=0
-  unset CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR HANDOFF_STATE_DIR HANDOFF_VIA CLAUDE_CODE_ENTRYPOINT
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_ENTRYPOINT CLAUDE_CONFIG_DIR HANDOFF_STATE_DIR HANDOFF_VIA
   mkdir -p "$HOME" "$HANDOFF_REMOTE_HOME" "$HANDOFF_ROOT" "$HANDOFF_REMOTE_ROOT"
 
   P=app_proj
@@ -86,15 +86,15 @@ INBOX() { printf '%s/.local/state/workbench/handoff/inbox/%s\n' "$HANDOFF_REMOTE
   before="$(shasum "$SD/$SID.jsonl")"
   run "$H" push "$P" --via app
   [ "$status" -eq 0 ]
-  [[ "$output" == *"open-session: host=local cwd=$RD"* ]]
-  # 新しいセッションの名前と、どこから開けるかを知らせる
-  [[ "$output" == *"session-title: アプリのセッション (devbox)"* ]]
-  [[ "$output" == *"Where to find it: the desktop app's session list"* ]]
+  [[ "$output" == *"open-session: host=local cwd=$RD"* ]] || false
+  # 新しいセッションの名前と、どこから開けるかを知らせる（issue #4）
+  [[ "$output" == *"session-title: アプリのセッション (devbox)"* ]] || false
+  [[ "$output" == *"Where to find it: the desktop app's session list"* ]] || false
   [ -f "$RD/src/main.py" ]
   # 秘密情報も作業ツリーと一緒に送り、名前だけを示す。フォルダは本人だけが読める
   [ -f "$RD/.env" ]
-  [[ "$output" == *"secrets sent with the project (1 files, names only):"* ]]
-  [[ "$output" != *"SECRET=1"* ]]
+  [[ "$output" == *"secrets sent with the project (1 files, names only):"* ]] || false
+  [[ "$output" != *"SECRET=1"* ]] || false
   [ "$(stat -c %a "$RD" 2>/dev/null || stat -f %Lp "$RD")" = 700 ]
   [ -f "$(INBOX "$P")/transcript.jsonl" ]
   grep -q 'SUMMARY-TEXT' "$(INBOX "$P")/transcript.jsonl"
@@ -113,8 +113,7 @@ INBOX() { printf '%s/.local/state/workbench/handoff/inbox/%s\n' "$HANDOFF_REMOTE
 @test "push --via app --dry-run makes no copy" {
   run "$H" push "$P" --via app --dry-run
   [ "$status" -eq 0 ]
-  [[ "$output" == *"new SSH session 'local' in the desktop app"* ]]
-  [[ "$output" == *"via:     app (given with --via"* ]]
+  [[ "$output" == *"new session in the desktop app"* ]] || false
   [ ! -e "$SD/bbbbbbbb-2222-3333-4444-555555555555.jsonl" ]
   [ ! -e "$RD" ]
 }
@@ -123,46 +122,78 @@ INBOX() { printf '%s/.local/state/workbench/handoff/inbox/%s\n' "$HANDOFF_REMOTE
   export FAKE_EXTRA='{"type":"user","message":{"role":"user","content":"key AKIAABCDEFGHIJKLMNOP"}}'
   run "$H" push "$P" --via app
   [ "$status" -eq 1 ]
-  [[ "$output" == *"secret-like strings found in the conversation (lines "* ]]
-  [[ "$output" != *AKIAABCDEFGHIJKLMNOP* ]]
+  [[ "$output" == *"secret-like strings found in the conversation (lines "* ]] || false
+  [[ "$output" != *AKIAABCDEFGHIJKLMNOP* ]] || false
   [ ! -e "$RD" ]
   [ ! -e "$SD/bbbbbbbb-2222-3333-4444-555555555555.jsonl" ]
   run "$H" push "$P" --via app --allow-transcript-hits
   [ "$status" -eq 0 ]
 }
 
-# mark_app_session: 元の会話記録を、デスクトップアプリのセッションのものにする
-mark_app_session() {
-  printf '{"type":"user","cwd":"%s","sessionId":"%s","entrypoint":"claude-desktop","message":{"role":"user","content":"続き"}}\n' "$LD" "$SID" >> "$SD/$SID.jsonl"
+# 会話記録にデスクトップアプリ（または CLI）の印を付ける
+mark_origin() { printf '{"type":"user","entrypoint":"%s","cwd":"%s","sessionId":"%s","message":{"role":"user","content":"x"}}\n' "$1" "$LD" "$SID" >> "$SD/$SID.jsonl"; }
+
+@test "push --self from a desktop app session picks the app way by itself" {
+  mark_origin claude-desktop
+  cd "$LD/src"
+  CLAUDE_CODE_ENTRYPOINT=claude-desktop CLAUDE_CODE_SESSION_ID="$SID" run "$H" push --self --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"via:     app (a desktop app session)"* ]] || false
+  [[ "$output" == *"new session in the desktop app"* ]] || false
+  CLAUDE_CODE_ENTRYPOINT=claude-desktop CLAUDE_CODE_SESSION_ID="$SID" run "$H" push --self
+  [ "$status" -eq 0 ]
+  # 始めた場所（プロジェクトの最上位）で続ける
+  [[ "$output" == *"open-session: host=local cwd=$RD"$'\n'* ]] || false
+  [ -f "$(INBOX "$P")/transcript.jsonl" ]
+  # tmux 方式のように会話記録を開発機の記録の場所へ写してはいない
+  [ ! -e "$HANDOFF_REMOTE_HOME/.claude/projects/$(enc "$RD")/$SID.jsonl" ]
 }
 
-@test "push picks the app way for a desktop app session run from the desktop app" {
-  mark_app_session
-  CLAUDE_CODE_ENTRYPOINT=claude-desktop run "$H" push "$P" --dry-run
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"via:     app (auto: a desktop app session, run from the desktop app)"* ]]
-}
-
-@test "push picks the tmux way for a CLI session, or when run outside the desktop app" {
-  CLAUDE_CODE_ENTRYPOINT=claude-desktop run "$H" push "$P" --dry-run
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"via:     tmux (auto: the session is not a desktop app session)"* ]]
-  mark_app_session
-  CLAUDE_CODE_ENTRYPOINT=cli run "$H" push "$P" --dry-run
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"via:     tmux (auto: run outside the desktop app"* ]]
-  # 設定で方式を決めていれば、それに従う
-  CLAUDE_CODE_ENTRYPOINT=claude-desktop HANDOFF_VIA=tmux run "$H" push "$P" --dry-run
-  [[ "$output" == *"via:     tmux (given with --via or HANDOFF_VIA)"* ]]
-}
-
-@test "push --self from the desktop app goes the app way without --via" {
-  mark_app_session
+@test "the app way compacts in the folder the session was started in, after the session moved into a subfolder" {
+  mark_origin claude-desktop
+  printf '{"type":"user","cwd":"%s","sessionId":"%s","message":{"role":"user","content":"cd"}}\n' "$LD/src" "$SID" >> "$SD/$SID.jsonl"
   cd "$LD/src"
   CLAUDE_CODE_ENTRYPOINT=claude-desktop CLAUDE_CODE_SESSION_ID="$SID" run "$H" push --self
   [ "$status" -eq 0 ]
-  [[ "$output" == *"open-session: host=local cwd=$RD"* ]]
-  [ -f "$(INBOX "$P")/transcript.jsonl" ]
+  # 移すのはプロジェクト全体（始めた場所）で、続けるのは cd した先
+  [[ "$output" == *"project: $P"$'\n'* ]] || false
+  [[ "$output" == *"open-session: host=local cwd=$RD/src"* ]] || false
+  [ -f "$RD/.env" ]
+  grep -q 'SUMMARY-TEXT' "$(INBOX "$P")/transcript.jsonl"
+  [ "$(jq -r .subdir "$(INBOX "$P")/meta.json")" = /src ]
+  [ ! -e "$SD/bbbbbbbb-2222-3333-4444-555555555555.jsonl" ]
+}
+
+@test "an explicit --via tmux wins over the desktop app default" {
+  mark_origin claude-desktop
+  cd "$LD"
+  CLAUDE_CODE_ENTRYPOINT=claude-desktop CLAUDE_CODE_SESSION_ID="$SID" run "$H" push --self --via tmux --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"via:     tmux (given with --via or HANDOFF_VIA)"* ]] || false
+  [[ "$output" == *"will not appear in the desktop app"* ]] || false
+}
+
+@test "a desktop app session moved from outside the app goes to tmux and says so" {
+  mark_origin claude-desktop
+  run "$H" push "$P" --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"via:     tmux (a desktop app session, but handoff is not run from the desktop app"* ]] || false
+  [[ "$output" == *"will not appear in the desktop app"* ]] || false
+}
+
+@test "a CLI session goes to tmux even when the desktop app moves it" {
+  mark_origin claude-desktop
+  mark_origin cli
+  CLAUDE_CODE_ENTRYPOINT=claude-desktop run "$H" push "$P" --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"via:     tmux (a CLI or tmux session)"* ]] || false
+  [[ "$output" != *"will not appear in the desktop app"* ]] || false
+}
+
+@test "HANDOFF_VIA=auto is the default, and a bad --via is refused" {
+  run "$H" push "$P" --via phone --dry-run
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--via must be auto, app or tmux"* ]] || false
 }
 
 @test "session-start loads only what follows the last compact, once, at startup" {
@@ -175,16 +206,16 @@ mark_app_session() {
   [ "$status" -eq 0 ]
   ctx="$(printf '%s' "$output" | jq -r .hookSpecificOutput.additionalContext)"
   [ "$(printf '%s' "$output" | jq -r .hookSpecificOutput.hookEventName)" = SessionStart ]
-  [[ "$ctx" == *"[handoff] This conversation continues"* ]]
-  [[ "$ctx" == *"SUMMARY-TEXT"* ]]
-  [[ "$ctx" == *"<local-command-stdout>Compacted</local-command-stdout>"* ]]
-  [[ "$ctx" == *'[tool use: Read] {"file_path":"/a"}'* ]]
-  [[ "$ctx" == *"compact_file_reference"* ]]
-  [[ "$ctx" == *"$(INBOX "$P")/transcript.jsonl"* ]]
-  [[ "$ctx" == *"$LD"*"$RD"* ]]
-  [[ "$ctx" != *"BEFORE-COMPACT"* ]]
-  [[ "$ctx" != *"MAC-SKILLS"* ]]
-  [[ "$ctx" != *"cost-state"* ]]
+  [[ "$ctx" == *"[handoff] This conversation continues"* ]] || false
+  [[ "$ctx" == *"SUMMARY-TEXT"* ]] || false
+  [[ "$ctx" == *"<local-command-stdout>Compacted</local-command-stdout>"* ]] || false
+  [[ "$ctx" == *'[tool use: Read] {"file_path":"/a"}'* ]] || false
+  [[ "$ctx" == *"compact_file_reference"* ]] || false
+  [[ "$ctx" == *"$(INBOX "$P")/transcript.jsonl"* ]] || false
+  [[ "$ctx" == *"$LD"*"$RD"* ]] || false
+  [[ "$ctx" != *"BEFORE-COMPACT"* ]] || false
+  [[ "$ctx" != *"MAC-SKILLS"* ]] || false
+  [[ "$ctx" != *"cost-state"* ]] || false
   [ "$(jq -r .consumed_by "$(INBOX "$P")/meta.json")" = cccccccc-2222-3333-4444-555555555555 ]
   # 開発機のマニフェストは新しいセッションを指す
   [ "$(jq -r .session_id "$HANDOFF_REMOTE_HOME/.local/state/workbench/handoff/$P.json")" = cccccccc-2222-3333-4444-555555555555 ]
@@ -199,8 +230,8 @@ mark_app_session() {
   grep -v compact_boundary "$f" > "$f.new" && mv "$f.new" "$f"
   run bash -c "$(declare -f session_start_input); session_start_input '$RD' | env HOME='$HANDOFF_REMOTE_HOME' HANDOFF_SIDE=devbox HANDOFF_ROOT='$HANDOFF_REMOTE_ROOT' '$H' session-start"
   ctx="$(printf '%s' "$output" | jq -r .hookSpecificOutput.additionalContext)"
-  [[ "$ctx" == *"no compact summary was found"* ]]
-  [[ "$ctx" == *"transcript.jsonl"* ]]
+  [[ "$ctx" == *"no compact summary was found"* ]] || false
+  [[ "$ctx" == *"transcript.jsonl"* ]] || false
 }
 
 @test "session-start does nothing on the Mac or where there is no inbox" {

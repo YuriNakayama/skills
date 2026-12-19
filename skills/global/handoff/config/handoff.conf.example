@@ -14,8 +14,7 @@ HANDOFF_AGENT_ARGS=
 HANDOFF_IDLE_SEC=30
 # 開発機の依頼を見に行く間隔（秒）
 HANDOFF_WATCH_INTERVAL=30
-# push の既定の方式。auto（移し元がアプリのセッションで、アプリから実行したときは app、それ以外は tmux）、
-# app（compact をかけてアプリの SSH セッションで続ける）、tmux（会話記録を丸ごと写して tmux で再開）
+# push の既定の方式。auto（既定。デスクトップアプリのセッションをアプリから移すなら app、ほかは tmux）、app（compact をかけてアプリの SSH セッションで続ける）、tmux（会話記録を丸ごと写して tmux で再開）。app か tmux を書くと、常にその方式になる
 HANDOFF_VIA=auto
 # アプリ方式で compact にそえる指示（空なら組み込みの指示）
 HANDOFF_COMPACT_PROMPT=

@@ -47,24 +47,24 @@ app_context_header() {
 }
 
 # ---------------------------------------------------------------------------
-# Mac 側: push --via app の本体。cmd_push が P, SID, SNAME, SCWD, SUB を決めてから呼ぶ
+# Mac 側: push --via app の本体。cmd_push が P, SID, SNAME, TCWD（始めた場所）, SCWD, SUB を決めてから呼ぶ
 # push_app <Mac のプロジェクト> <開発機のプロジェクト> <会話記録の当たりを許すなら 1>
 
 push_app() {
   local ld="$1" rd="$2" allow_hits="$3" copy cpath hits idir
   echo "compact: making a compacted copy of the conversation (the original is not changed)"
-  copy="$(agent_compact_copy "$SCWD" "$SID" "$HANDOFF_COMPACT_PROMPT")" || die "compact failed; nothing was sent"
-  cpath="$(agent_transcript "$SCWD" "$copy")"
+  copy="$(agent_compact_copy "$TCWD" "$SID" "$HANDOFF_COMPACT_PROMPT")" || die "compact failed; nothing was sent"
+  cpath="$(agent_transcript "$TCWD" "$copy")"
   [ -f "$cpath" ] || die "compacted copy not found: $cpath"
   if ! agent_has_compact "$cpath"; then
-    agent_remove_session "$SCWD" "$copy"
+    agent_remove_session "$TCWD" "$copy"
     die "the copy has no compact summary; nothing was sent"
   fi
   if ! hits="$(scan_file "$cpath")"; then
     if [ "$allow_hits" = 1 ]; then
       echo "secret-like strings in the conversation ($hits); sending anyway (--allow-transcript-hits)"
     else
-      agent_remove_session "$SCWD" "$copy"
+      agent_remove_session "$TCWD" "$copy"
       echo "secret-like strings found in the conversation ($hits). Nothing was sent."
       echo "The whole conversation goes to the devbox. If these are known to be harmless, re-run with --allow-transcript-hits."
       exit 1
@@ -75,7 +75,7 @@ push_app() {
   idir="$(remote_handoff _inbox-dir "$P")"
   rsync -a "$cpath" "$(rpath "$idir/transcript.jsonl")"
   remote_handoff _inbox-set "$P" "$SUB" "$SID" "$SNAME" "$ld$SUB"
-  agent_remove_session "$SCWD" "$copy"
+  agent_remove_session "$TCWD" "$copy"
 
   remote_handoff _manifest-set "$P" devbox "$SID" "$SNAME" "" "$SUB"
   manifest_set "$P" devbox "$SID" "$SNAME" "" "$SUB"
