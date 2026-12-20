@@ -9,6 +9,9 @@
 # compact にそえる指示。要約の形は公式に任せ、残してほしい観点だけを書く
 HANDOFF_COMPACT_PROMPT="${HANDOFF_COMPACT_PROMPT:-Summarize this as a handoff for continuing the work in a new session on the devbox (Lightsail). Be sure to keep the instructions from the user and the decisions made, the unfinished work and the next steps, and the paths of the files being worked on.}"
 
+# app_session_title <元のセッション名>: 開発機の新しいセッションに付ける名前。アプリの一覧で元のセッションと見分ける
+app_session_title() { printf '%s (devbox)\n' "$1"; }
+
 inbox_dir() { printf '%s/inbox/%s\n' "$HANDOFF_STATE_DIR" "$(state_key "$1")"; }
 
 # inbox_set <project> <subdir> <source sid> <source name> <from dir>: 受け取り箱の meta.json を書く（未使用にする）
@@ -44,24 +47,24 @@ app_context_header() {
 }
 
 # ---------------------------------------------------------------------------
-# Mac 側: push --via app の本体。cmd_push が P, SID, SNAME, SCWD, SUB を決めてから呼ぶ
+# Mac 側: push --via app の本体。cmd_push が P, SID, SNAME, TCWD（始めた場所）, SCWD, SUB を決めてから呼ぶ
 # push_app <Mac のプロジェクト> <開発機のプロジェクト> <会話記録の当たりを許すなら 1>
 
 push_app() {
   local ld="$1" rd="$2" allow_hits="$3" copy cpath hits idir
   echo "compact: making a compacted copy of the conversation (the original is not changed)"
-  copy="$(agent_compact_copy "$SCWD" "$SID" "$HANDOFF_COMPACT_PROMPT")" || die "compact failed; nothing was sent"
-  cpath="$(agent_transcript "$SCWD" "$copy")"
+  copy="$(agent_compact_copy "$TCWD" "$SID" "$HANDOFF_COMPACT_PROMPT")" || die "compact failed; nothing was sent"
+  cpath="$(agent_transcript "$TCWD" "$copy")"
   [ -f "$cpath" ] || die "compacted copy not found: $cpath"
   if ! agent_has_compact "$cpath"; then
-    agent_remove_session "$SCWD" "$copy"
+    agent_remove_session "$TCWD" "$copy"
     die "the copy has no compact summary; nothing was sent"
   fi
   if ! hits="$(scan_file "$cpath")"; then
     if [ "$allow_hits" = 1 ]; then
       echo "secret-like strings in the conversation ($hits); sending anyway (--allow-transcript-hits)"
     else
-      agent_remove_session "$SCWD" "$copy"
+      agent_remove_session "$TCWD" "$copy"
       echo "secret-like strings found in the conversation ($hits). Nothing was sent."
       echo "The whole conversation goes to the devbox. If these are known to be harmless, re-run with --allow-transcript-hits."
       exit 1
@@ -72,7 +75,7 @@ push_app() {
   idir="$(remote_handoff _inbox-dir "$P")"
   rsync -a "$cpath" "$(rpath "$idir/transcript.jsonl")"
   remote_handoff _inbox-set "$P" "$SUB" "$SID" "$SNAME" "$ld$SUB"
-  agent_remove_session "$SCWD" "$copy"
+  agent_remove_session "$TCWD" "$copy"
 
   remote_handoff _manifest-set "$P" devbox "$SID" "$SNAME" "" "$SUB"
   manifest_set "$P" devbox "$SID" "$SNAME" "" "$SUB"
@@ -81,7 +84,9 @@ push_app() {
   echo "inbox: $idir"
   echo "prepare: rebuilding caches on the devbox (log: $(remote_handoff _prepare-bg "$P"))"
   echo "open-session: host=$HANDOFF_REMOTE_HOST cwd=$rd$SUB"
-  echo "Open a new session in the desktop app with the SSH connection '$HANDOFF_REMOTE_HOST' in $rd$SUB. The summary is loaded when it starts."
+  echo "session-title: $(app_session_title "$SNAME")"
+  echo "Open a new session in the desktop app with the SSH connection '$HANDOFF_REMOTE_HOST' in $rd$SUB, titled as above, and turn its Remote Control on. The summary is loaded when it starts."
+  echo "Where to find it: the desktop app's session list (on the Mac), and the Claude app on the phone or claude.ai/code once Remote Control is on."
   echo "The session on the Mac stays; archive it once the new session has picked up the work."
 }
 

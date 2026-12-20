@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: fill-tbd-experiment
+expected_outcome: |
+  Issue #12 is edited, not re-created: the model and base case given in the request replace their [TBD] items in the body and the output image, the still-undecided threshold stays [TBD], and the title keeps its "[TBD] " prefix because one item remains.

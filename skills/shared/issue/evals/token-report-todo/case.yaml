@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: token-report-todo
+expected_outcome: |
+  One short enhancement issue in Japanese with a checkbox completion criterion and no invented details.

@@ -16,7 +16,7 @@ setup() {
   export HANDOFF_NO_START=1
   export HANDOFF_IDLE_SEC=0
   export HANDOFF_IDLE_TIMEOUT=5
-  unset CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR HANDOFF_STATE_DIR
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_ENTRYPOINT CLAUDE_CONFIG_DIR HANDOFF_STATE_DIR HANDOFF_VIA
   mkdir -p "$HOME" "$HANDOFF_REMOTE_HOME" "$HANDOFF_ROOT" "$HANDOFF_REMOTE_ROOT"
 
   P=my_proj
@@ -68,13 +68,13 @@ on_devbox() {
   make_transcript "$HOME" "$N" "$S3" "入れ子のセッション"
   run "$H" push "入れ子のセッション"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"project: 99_temp/test"* ]]
+  [[ "$output" == *"project: 99_temp/test"* ]] || false
   [ -f "$HANDOFF_REMOTE_ROOT/99_temp/test/a.txt" ]
   [ ! -e "$HANDOFF_REMOTE_ROOT/99_temp/other" ]
   [ -f "$HANDOFF_REMOTE_HOME/.claude/projects/$(enc "$HANDOFF_REMOTE_ROOT/99_temp/test")/$S3.jsonl" ]
   # 移した単位の下では、ガードが変更を止める
   run bash -c "$(declare -f guard_input); guard_input '$N/sub' Write | '$H' guard"
-  [[ "$output" == *deny* ]]
+  [[ "$output" == *deny* ]] || false
   # 隣のフォルダは止めない
   run bash -c "$(declare -f guard_input); guard_input '$HANDOFF_ROOT/99_temp/other' Write | '$H' guard"
   [ -z "$output" ]
@@ -94,10 +94,56 @@ on_devbox() {
   echo "{\"projects\":{\"$HANDOFF_REMOTE_ROOT/repo\":{\"hasTrustDialogAccepted\":true}}}" > "$HANDOFF_REMOTE_HOME/.claude.json"
   run "$H" push "サブフォルダのセッション"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"project: repo"* ]]
+  [[ "$output" == *"project: repo"* ]] || false
   [ -f "$HANDOFF_REMOTE_ROOT/repo/top.txt" ]
   [ -d "$HANDOFF_REMOTE_ROOT/repo/.git" ]
   [ -f "$HANDOFF_REMOTE_HOME/.claude/projects/$(enc "$HANDOFF_REMOTE_ROOT/repo/sub")/$S4.jsonl" ]
+}
+
+# 01_kaggle のように、git でないフォルダで開き、その中の git リポジトリへ cd したセッション
+parent_with_repos() {
+  K="$HANDOFF_ROOT/01_kaggle"
+  mkdir -p "$K/gga/src" "$K/other" "$K/third"
+  for r in gga other third; do git -C "$K/$r" init -q; echo 'S=1' > "$K/$r/.env"; done
+  echo 'x' > "$K/gga/src/a.py"
+  S5=55555555-2222-3333-4444-555555555555
+  make_transcript "$HOME" "$K" "$S5" "親フォルダのセッション"
+  echo "{\"projects\":{\"$HANDOFF_REMOTE_ROOT/01_kaggle/gga\":{\"hasTrustDialogAccepted\":true}}}" > "$HANDOFF_REMOTE_HOME/.claude.json"
+}
+
+@test "push --self finds the transcript of a session opened in a parent folder and moves only the repository it works in" {
+  parent_with_repos
+  # 作業中に gga へ cd した（記録の cwd が変わる）。会話記録は始めた場所 01_kaggle の名前のフォルダにある
+  printf '{"type":"user","cwd":"%s","sessionId":"%s","message":"cd"}\n' "$K/gga" "$S5" >> "$HOME/.claude/projects/$(enc "$K")/$S5.jsonl"
+  [ ! -e "$HOME/.claude/projects/$(enc "$K/gga")" ]
+  cd "$K/gga"
+  CLAUDE_CODE_SESSION_ID="$S5" run "$H" push --self
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"project: 01_kaggle/gga"* ]] || false
+  [[ "$output" == *"session: 親フォルダのセッション ($S5)"* ]] || false
+  [ -f "$HANDOFF_REMOTE_ROOT/01_kaggle/gga/src/a.py" ]
+  [ ! -e "$HANDOFF_REMOTE_ROOT/01_kaggle/other" ]
+  [ ! -e "$HANDOFF_REMOTE_ROOT/01_kaggle/third" ]
+  # 開発機ではリポジトリで再開するので、会話記録はその場所の名前のフォルダに置く
+  [ -f "$HANDOFF_REMOTE_HOME/.claude/projects/$(enc "$HANDOFF_REMOTE_ROOT/01_kaggle/gga")/$S5.jsonl" ]
+  [ -d "$HANDOFF_REMOTE_HOME/.claude/projects/$(enc "$HANDOFF_REMOTE_ROOT/01_kaggle/gga")/$S5/subagents" ]
+}
+
+@test "a session still in a parent folder of git repositories is not moved as a whole unless the folder is named" {
+  parent_with_repos
+  cd "$K"
+  CLAUDE_CODE_SESSION_ID="$S5" run "$H" push --self
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not a git repository but holds git repositories: gga other third"* ]] || false
+  [[ "$output" == *"handoff push 01_kaggle/<repository> --session $S5"* ]] || false
+  [ ! -e "$HANDOFF_REMOTE_ROOT/01_kaggle" ]
+  # 移すフォルダを名指しすれば、そのリポジトリだけを移せる
+  run "$H" push 01_kaggle/gga --session "$S5"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"project: 01_kaggle/gga"* ]] || false
+  [ -f "$HANDOFF_REMOTE_ROOT/01_kaggle/gga/src/a.py" ]
+  [ ! -e "$HANDOFF_REMOTE_ROOT/01_kaggle/other" ]
+  [ -f "$HANDOFF_REMOTE_HOME/.claude/projects/$(enc "$HANDOFF_REMOTE_ROOT/01_kaggle/gga")/$S5.jsonl" ]
 }
 
 @test "a Japanese folder name is handled" {
@@ -124,7 +170,7 @@ on_devbox() {
   [ "$status" -eq 0 ]
   run "$H" pull empty --dry-run
   [ "$status" -eq 0 ]
-  [[ "$output" != *"secret-like"* ]]
+  [[ "$output" != *"secret-like"* ]] || false
   run "$H" pull empty
   [ "$status" -eq 0 ]
 }
@@ -134,7 +180,7 @@ on_devbox() {
   make_transcript "$HOME" "$HANDOFF_ROOT" "$S6" "直下のセッション"
   run "$H" push "直下のセッション"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"cannot be moved"* ]]
+  [[ "$output" == *"cannot be moved"* ]] || false
 }
 
 @test "idle is judged by the last timestamped record, not by the file time" {
@@ -148,12 +194,12 @@ on_devbox() {
 @test "push --dry-run reports and changes nothing" {
   run "$H" push "$P" --dry-run
   [ "$status" -eq 0 ]
-  [[ "$output" == *"session: テスト用セッション ($SID)"* ]]
-  [[ "$output" == *"secrets sent with the project (2 files"* ]]
-  [[ "$output" == *"  .env"* ]]
-  [[ "$output" == *"  prod.tfstate"* ]]
-  [[ "$output" != *".env.example"* ]]
-  [[ "$output" == *"dry-run"* ]]
+  [[ "$output" == *"session: テスト用セッション ($SID)"* ]] || false
+  [[ "$output" == *"secrets sent with the project (2 files"* ]] || false
+  [[ "$output" == *"  .env"* ]] || false
+  [[ "$output" == *"  prod.tfstate"* ]] || false
+  [[ "$output" != *".env.example"* ]] || false
+  [[ "$output" == *"dry-run"* ]] || false
   [ ! -e "$RD" ]
   [ ! -e "$HOME/.local/state/workbench/handoff/$P.json" ]
 }
@@ -191,16 +237,16 @@ on_devbox() {
 @test "push finds a session by its name" {
   run "$H" push "テスト用セッション" --dry-run
   [ "$status" -eq 0 ]
-  [[ "$output" == *"project: $P"* ]]
+  [[ "$output" == *"project: $P"* ]] || false
 }
 
 @test "push names files with secret-like strings without showing the values, and sends them" {
   printf 'a\nkey=AKIAABCDEFGHIJKLMNOP\n' > "$LD/src/conf.py"
   run "$H" push "$P"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"  src/conf.py"* ]]
-  [[ "$output" != *"AKIAABCDEFGHIJKLMNOP"* ]]
-  [[ "$output" != *"SECRET=1"* ]]
+  [[ "$output" == *"  src/conf.py"* ]] || false
+  [[ "$output" != *"AKIAABCDEFGHIJKLMNOP"* ]] || false
+  [[ "$output" != *"SECRET=1"* ]] || false
   [ -f "$RD/src/conf.py" ]
 }
 
@@ -209,7 +255,7 @@ on_devbox() {
   echo 'local.cfg' > "$LD/.handoffignore"
   run "$H" push "$P"
   [ "$status" -eq 0 ]
-  [[ "$output" != *"local.cfg"* ]]
+  [[ "$output" != *"local.cfg"* ]] || false
   [ ! -e "$RD/local.cfg" ]
 }
 
@@ -219,19 +265,19 @@ on_devbox() {
   printf '# dummy keys\ntests/*.py\n' > "$LD/.handoffallow"
   run "$H" push "$P"
   [ "$status" -eq 0 ]
-  [[ "$output" != *"fake.py"* ]]
+  [[ "$output" != *"fake.py"* ]] || false
   [ -f "$RD/tests/fake.py" ]
   printf 'key=AKIAABCDEFGHIJKLMNOP\n' > "$RD/real.cfg"
   run "$H" pull "$P"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"  real.cfg"* ]]
-  [[ "$output" != *"fake.py"* ]]
+  [[ "$output" == *"  real.cfg"* ]] || false
+  [[ "$output" != *"fake.py"* ]] || false
 }
 
 @test "push refuses a session that is still active" {
   HANDOFF_IDLE_SEC=3600 run "$H" push "$P"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"was active"* ]]
+  [[ "$output" == *"was active"* ]] || false
 }
 
 @test "push --self uses the current session and skips the idle check" {
@@ -245,7 +291,7 @@ on_devbox() {
   "$H" push "$P"
   run "$H" push "$P"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"owned by 'devbox'"* ]]
+  [[ "$output" == *"owned by 'devbox'"* ]] || false
 }
 
 @test "pull brings back changes and the transcript and returns ownership" {
@@ -267,8 +313,8 @@ on_devbox() {
   echo 'edited on mac' > "$LD/src/main.py"
   run "$H" pull "$P"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"CONFLICT"* ]]
-  [[ "$output" == *"src/main.py"* ]]
+  [[ "$output" == *"CONFLICT"* ]] || false
+  [[ "$output" == *"src/main.py"* ]] || false
   grep -q 'edited on mac' "$LD/src/main.py"
   run "$H" pull "$P" --force
   [ "$status" -eq 0 ]
@@ -282,8 +328,8 @@ on_devbox() {
   printf 'token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n' > "$RD/token.txt"
   run "$H" pull "$P"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"  token.txt"* ]]
-  [[ "$output" != *"ghp_abc"* ]]
+  [[ "$output" == *"  token.txt"* ]] || false
+  [[ "$output" != *"ghp_abc"* ]] || false
   grep -q 'SECRET=changed' "$LD/.env"
   [ -f "$LD/token.txt" ]
   [ "$(jq -r .owner "$HOME/.local/state/workbench/handoff/$P.json")" = mac ]
@@ -300,14 +346,14 @@ on_devbox() {
   rm "$LD/src/old.py"
   run "$H" push "$P"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"removed on the devbox: 1 files"* ]]
+  [[ "$output" == *"removed on the devbox: 1 files"* ]] || false
   [ ! -e "$RD/src/old.py" ]
   ls "$HANDOFF_REMOTE_HOME"/.local/state/workbench/handoff/trash/*/src/old.py
   # 開発機で消したものは、pull で Mac からも消す。キャッシュは消さない
   rm "$RD/README.md"
   run "$H" pull "$P"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"removed on the Mac: 1 files"* ]]
+  [[ "$output" == *"removed on the Mac: 1 files"* ]] || false
   [ ! -e "$LD/README.md" ]
   ls "$HOME"/.local/state/workbench/handoff/trash/*/README.md
   [ -f "$LD/node_modules/x/i.js" ]
@@ -317,7 +363,7 @@ on_devbox() {
 @test "a large push needs --large" {
   HANDOFF_LARGE_BYTES=10 run "$H" push "$P"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"LARGE"* ]]
+  [[ "$output" == *"LARGE"* ]] || false
   [ ! -e "$RD/src" ]
   HANDOFF_LARGE_BYTES=10 run "$H" push "$P" --large
   [ "$status" -eq 0 ]
@@ -331,12 +377,12 @@ on_devbox() {
   echo 'v1' > "$LD/backend/uv.lock"
   PATH="$T/bin:$PATH" run "$H" _prepare "$P"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"prepare: ok backend/uv.lock"* ]]
-  [[ "$output" == *"prepare: skipped package-lock.json"* || "$output" != *"package-lock"* ]]
-  [[ "$output" == *"prepare: done"* ]]
+  [[ "$output" == *"prepare: ok backend/uv.lock"* ]] || false
+  [[ "$output" == *"prepare: skipped package-lock.json"* || "$output" != *"package-lock"* ]] || false
+  [[ "$output" == *"prepare: done"* ]] || false
   [ "$(grep -c 'uv sync --frozen' "$T/calls")" = 1 ]
   PATH="$T/bin:$PATH" run "$H" _prepare "$P"
-  [[ "$output" == *"prepare: unchanged backend/uv.lock"* ]]
+  [[ "$output" == *"prepare: unchanged backend/uv.lock"* ]] || false
   [ "$(grep -c 'uv sync' "$T/calls")" = 1 ]
   echo 'v2' > "$LD/backend/uv.lock"
   PATH="$T/bin:$PATH" run "$H" _prepare "$P"
@@ -387,9 +433,9 @@ guard_input() {
   "$H" push "$P"
   run bash -c "$(declare -f guard_input); guard_input '$LD/src' Edit | '$H' guard"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"permissionDecision": "deny"'* ]]
+  [[ "$output" == *'"permissionDecision": "deny"'* ]] || false
   run bash -c "$(declare -f guard_input); guard_input '$LD' Bash 'rm -rf src' | '$H' guard"
-  [[ "$output" == *deny* ]]
+  [[ "$output" == *deny* ]] || false
   run bash -c "$(declare -f guard_input); guard_input '$LD' Bash 'handoff status' | '$H' guard"
   [ -z "$output" ]
   run bash -c "$(declare -f guard_input); guard_input '$LD' Read | '$H' guard"
@@ -423,30 +469,30 @@ guard_input() {
   echo "{\"projects\":{\"$LD\":{\"hasTrustDialogAccepted\":true}}}" > "$HOME/.claude.json"
   run "$H" trust "$P" --check
   [ "$status" -eq 0 ]
-  [[ "$output" == *"$P: mac=trusted devbox=untrusted"* ]]
+  [[ "$output" == *"$P: mac=trusted devbox=untrusted"* ]] || false
   run "$H" push "$P" --dry-run
-  [[ "$output" == *"has not trusted $P"* ]]
-  [[ "$output" == *"handoff setup"* ]]
+  [[ "$output" == *"has not trusted $P"* ]] || false
+  [[ "$output" == *"handoff setup"* ]] || false
   run "$H" push "$P"
   [ "$status" -ne 0 ]
   [ ! -e "$RD" ]
   echo "{\"projects\":{\"$RD\":{\"hasTrustDialogAccepted\":true}}}" > "$HANDOFF_REMOTE_HOME/.claude.json"
   run "$H" trust "$P" --check
-  [[ "$output" == *"devbox=trusted"* ]]
+  [[ "$output" == *"devbox=trusted"* ]] || false
   run "$H" push "$P" --dry-run
-  [[ "$output" != *"has not trusted"* ]]
+  [[ "$output" != *"has not trusted"* ]] || false
 }
 
 @test "trust is not needed for a folder that is not a git repository" {
   run "$H" trust "$P" --check
-  [[ "$output" == *"mac=not-needed devbox=not-needed"* ]]
+  [[ "$output" == *"mac=not-needed devbox=not-needed"* ]] || false
 }
 
 @test "trust without a terminal only tells the user what to run" {
   git -C "$LD" init -q
   run "$H" trust "$P" < /dev/null
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ACTION NEEDED"* ]]
+  [[ "$output" == *"ACTION NEEDED"* ]] || false
 }
 
 @test "creds copies only the listed home credentials and makes them private on the devbox" {
@@ -456,8 +502,8 @@ guard_input() {
   echo 'ssh' > "$HOME/.ssh/id_ed25519"
   run env PATH="/usr/bin:/bin" "$H" creds --no-tools
   [ "$status" -eq 0 ]
-  [[ "$output" == *"./.aws/credentials"* ]]
-  [[ "$output" != *"k"$'\n'* ]]
+  [[ "$output" == *"./.aws/credentials"* ]] || false
+  [[ "$output" != *"k"$'\n'* ]] || false
   [ -f "$HANDOFF_REMOTE_HOME/.aws/credentials" ]
   [ -f "$HANDOFF_REMOTE_HOME/.runpod/config.toml" ]
   [ ! -e "$HANDOFF_REMOTE_HOME/.ssh" ]
@@ -468,18 +514,18 @@ guard_input() {
   git -C "$LD" init -q
   run "$H" setup --check
   [ "$status" -ne 0 ]
-  [[ "$output" == *"permission rules for handoff are missing on the Mac"* ]]
-  [[ "$output" == *"mac has not trusted $P"* ]]
-  [[ "$output" == *"devbox has not trusted $P"* ]]
+  [[ "$output" == *"permission rules for handoff are missing on the Mac"* ]] || false
+  [[ "$output" == *"mac has not trusted $P"* ]] || false
+  [[ "$output" == *"devbox has not trusted $P"* ]] || false
   run "$H" setup < /dev/null
-  [[ "$output" == *"ACTION NEEDED"* ]]
+  [[ "$output" == *"ACTION NEEDED"* ]] || false
   "$H" _allow
   [ "$(jq -r '.permissions.allow | any(. == "Bash(handoff push:*)")' "$HOME/.claude/settings.json")" = true ]
   echo "{\"projects\":{\"$LD\":{\"hasTrustDialogAccepted\":true}}}" > "$HOME/.claude.json"
   echo "{\"projects\":{\"$RD\":{\"hasTrustDialogAccepted\":true}}}" > "$HANDOFF_REMOTE_HOME/.claude.json"
   run "$H" setup --check
   [ "$status" -eq 0 ]
-  [[ "$output" == *"ready"* ]]
+  [[ "$output" == *"ready"* ]] || false
 }
 
 @test ".handoffallow in a subfolder applies to that subfolder only, with paths relative to it" {
@@ -489,8 +535,8 @@ guard_input() {
   printf 'test/*.bats\n' > "$LD/tool/.handoffallow"
   run "$H" push "$P" --dry-run
   [ "$status" -eq 0 ]
-  [[ "$output" != *"tool/test/fake.bats"* ]]
-  [[ "$output" == *"other/fake.bats"* ]]
+  [[ "$output" != *"tool/test/fake.bats"* ]] || false
+  [[ "$output" == *"other/fake.bats"* ]] || false
 }
 
 @test "allowlist add writes to the nearest .handoffallow, and remove takes it out" {
@@ -505,16 +551,16 @@ guard_input() {
   grep -qx 'test/a.bats' tool/.handoffallow
   grep -qx 'docs/b.md' .handoffallow
   run "$H" allowlist add tool/test/a.bats
-  [[ "$output" == *"already allowed"* ]]
+  [[ "$output" == *"already allowed"* ]] || false
   run "$H" allowlist show
-  [[ "$output" == *"allow file: tool/.handoffallow"* ]]
-  [[ "$output" != *"  docs/b.md"*"still listed"* ]]
-  [[ "$output" != *AKIAABCDEFGHIJKLMNOP* ]]
+  [[ "$output" == *"allow file: tool/.handoffallow"* ]] || false
+  [[ "${output#*still listed}" != *docs/b.md* ]] || false
+  [[ "$output" != *AKIAABCDEFGHIJKLMNOP* ]] || false
   run "$H" allowlist remove docs/b.md
   [ "$status" -eq 0 ]
   ! grep -qx 'docs/b.md' .handoffallow
   run "$H" allowlist show
-  [[ "$output" == *"still listed as secrets"*"docs/b.md"* ]]
+  [[ "$output" == *"still listed as secrets"*"docs/b.md"* ]] || false
   # --in で置き場所を決める
   run "$H" allowlist add tool/test/a.bats --in tool/test
   grep -qx 'a.bats' tool/test/.handoffallow
@@ -526,5 +572,5 @@ guard_input() {
   cd "$LD"
   run "$H" allowlist add x/f
   [ "$status" -ne 0 ]
-  [[ "$output" == *"owned by 'devbox'"* ]]
+  [[ "$output" == *"owned by 'devbox'"* ]] || false
 }

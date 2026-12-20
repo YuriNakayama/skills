@@ -24,10 +24,26 @@ For every step below, first run it with `--dry-run`, summarize the result for th
 
 ### "Move this session to the devbox" (side is mac)
 
+`handoff push` picks the way by itself (the `via:` line of its output):
+
+- **app**: this is a desktop app session and handoff runs from it. The work continues in a new session of the desktop app on the SSH connection to the devbox, so it shows in the app's session list. This is the normal way for a desktop app session
+- **tmux**: a CLI or tmux session (the control session, the phone paths). The session is resumed in tmux on the devbox and does not show in the desktop app's list
+
+Do not add `--via` yourself. Use `--via tmux` only when the user asks for it in words (for example to continue in tmux or only from the phone).
+
 1. `handoff push --self --dry-run`
-2. Show the summary and get a go-ahead (project, session name, number and size of files, names of the secret files sent with the project)
+2. Show the summary and get a go-ahead (project, session name, the way from the `via:` line, number and size of files, names of the secret files sent with the project). If the output has `NOTE: this is a desktop app session, but it will continue in tmux`, say that the moved session will not show in the desktop app, and go on only if the user still wants that
 3. `handoff push --self`
-4. Report what the output says (the session name on the other side, and to open it in the Claude app or claude.ai/code). Then say that you will do no more work in this session, and end your turn. Do not change files in this session from now on (the guard hook blocks it too)
+4. With `via: app`, open the new session yourself:
+   - Take host and cwd from the output line `open-session: host=<host> cwd=<folder>`, and the title from `session-title: <title>`
+   - Start it with the desktop app's start-session tool (`start_session`; load it with ToolSearch if it is deferred): `initiation` "user_asked", `context` "fresh", `target` "ssh", `host` and `cwd` from that line, `title` from the `session-title:` line, `prompt` "Continue the work handed over from the Mac session." (in the user's language), and a `background` saying that the summary of the earlier conversation is loaded when the session starts
+   - If the tool is missing or refuses, tell the user to open it themselves: Code tab → new session → SSH connection `<host>` → folder `<folder>`, then say "continue the handed-over work"
+   - Turn on Remote Control for the new session once it has answered (`set_remote_control` with its session id), so the user can reach it from the phone and claude.ai/code as well as the Mac. If the tool is missing, ask the user to switch it on in the app
+   - Rename this (the original) session to `<its name> (moved to devbox)` (`set_session_title`), so the two can be told apart in the app's list. Skip it if the tool is missing
+5. Report: the new session's name, where it is (the desktop app's session list, on the SSH connection `<host>`, folder `<folder>`; with Remote Control on, also the Claude app on the phone and claude.ai/code), that its first answer shows it picked up the summary, and that this session stays: ask the user to archive it once the new session has picked up the work. Then say you will do no more work in this session, and end your turn. Do not change files in this session from now on (the guard hook blocks it too)
+6. With `via: tmux`, report the output's `resumed on ...` and `Where to find it` lines (the session name on the other side, to open it in claude.ai/code or the phone, that it does not show in the desktop app's list, and the command to watch it from the Mac). Then end your turn as in step 5
+
+If push stops with `STOPPED: ... holds git repositories`, the session was opened in a folder that is not a git repository but holds some. Show the listed repositories and ask which folder to move (usually the repository the work is in). Then run `handoff push <folder> --session <id> --dry-run` with the folder the user chose, and go on as above.
 
 ### "Move this session to the Mac" (side is devbox)
 
@@ -37,7 +53,7 @@ For every step below, first run it with `--dry-run`, summarize the result for th
 ### "Move X to the devbox" / "Move X back to the Mac" (side is mac, e.g. the control session)
 
 - X is a project folder (absolute, or relative to `~/project`) or a session name shown in the app
-- To the devbox: `handoff push "X" --dry-run` → confirm → `handoff push "X"`
+- To the devbox: `handoff push "X" --dry-run` → confirm → `handoff push "X"`. The way is picked as above: a desktop app session moved from a desktop app session goes the app way (open the new session as in step 4 above); otherwise tmux
 - To the Mac: `handoff pull "X" --dry-run` → confirm → `handoff pull "X"`
 - push stops if the source session is still active (updated within the last 30 seconds). Ask the user to stop it, then retry
 
@@ -60,6 +76,8 @@ Do not edit `.handoffallow` by hand. To add a pattern (such as `test/*.bats`), c
 
 ## Remote Control after a move
 
+This applies to the tmux way only. The app way starts a new session with its own claude.ai/code link, so the original session's Remote Control does not get in the way.
+
 The session on the other side reconnects to the same claude.ai/code session as the original. If the original session (the Mac desktop app session) still has Remote Control on, the original keeps answering, and the moved session cannot be reached from claude.ai/code or the phone.
 
 - After a push, turn off Remote Control of the original session. Use the desktop app's session tools (the Remote Control switch) if you have them; otherwise ask the user to turn it off for that session in the desktop app
@@ -75,6 +93,9 @@ The session on the other side reconnects to the same claude.ai/code session as t
 | `CONFLICT` | The Mac copy changed after the move. Show the changed files and ask the user which side to keep. Use `--force` only when the user chooses it (the Mac copy is backed up) |
 | `NOT READY: … has not trusted` | Stopped before moving anything. Approvals and settings are meant to be done up front, so ask the user to run `handoff setup` once in their own terminal (it is interactive; do not run it for them). Check what is already done with `handoff setup --check` |
 | `ACTION NEEDED ... trust` / `... question with choices` | The agent on the other side is asking for a confirmation. Do not answer it on the user's behalf. Ask the user to answer it with `tmux attach -t <name>`. To avoid it next time, the user can trust the folder before moving with `handoff trust <folder>` |
+| `via:` | The way picked (`app` or `tmux`) and why. A desktop app session should say `app`; if it says `tmux` with a `NOTE`, tell the user before going on |
+| `open-session: host=… cwd=…` | App way: open the new session there (step 4 of "Move this session to the devbox") |
+| `STOPPED: … holds git repositories` | The session's folder is not a git repository but holds some. Ask which folder to move and pass it with `--session` |
 | `was active ...s ago` | The source session is still active. Stop it, then retry |
 | `is owned by` / `already active` | The project is already on the other side. Show the state with `handoff status <project>` |
 
