@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: actor-model-experiment
+expected_outcome: |
+  One experiment issue whose body has only 概要, 仮説 and アウトプットイメージ (plus 関連 if any), linking to an output-image markdown file that shows the expected result with placeholder data and leaves undecided points as [TBD].
