@@ -200,6 +200,13 @@
         "rl-experiment-hypothesize",
         "rl-experiment-plan"
       ]
+    },
+    "gga": {
+      "path": "../01_kaggle/gga",
+      "shared": [
+        "issue"
+      ],
+      "own": []
     }
   }
 }
