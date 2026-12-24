@@ -1,5 +1,5 @@
 ---
-name: standalone-sentences
+name: clarify
 description: >-
   For software, ML and other computer-science documents (experiment plans and results, design
   docs, READMEs, incident reports, API docs, analysis reports), in Japanese or English: find
@@ -16,7 +16,7 @@ description: >-
   get dropped. Not for non-technical text (minutes, legal, medical, marketing copy).
 ---
 
-# standalone-sentences
+# clarify
 
 Readers of technical documents rarely start at the top. They land on one table row, one heading
 or one bullet from a link or a search, without the author's context. A sentence that only makes
