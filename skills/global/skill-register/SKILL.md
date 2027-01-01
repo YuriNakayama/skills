@@ -3,24 +3,26 @@ name: skill-register
 description: Bring a repository under the skills hub (~/project/98_skills) so it receives hub skills and its .claude/skills changes are caught at commit time — pick which shared skills fit the repo, run `uv run src/hub.py register`, triage the skills it already has, wire the pre-commit check into an existing hook framework (husky, pre-commit), distribute, and commit on the repo side. Use when the user says "このリポジトリをハブの管理下に入れて", "ハブに登録して", "このリポジトリにもスキルを配りたい", "register this repo", or when a repo is missing from skills/repos.json but should get hub skills. For distributing to or importing from an already registered repo, use skill-transfer; for merging or sharing variants found during triage, use skill-share.
 ---
 
-# skill-register: リポジトリを管理下に入れる
+# skill-register: bring a repository under management
 
-`uv run src/hub.py register` が機械的な部分（`skills/repos.json` への登録、shared と同一の既存スキルの自動追加、
-`.git/hooks/pre-commit` と `post-checkout` の設置）を行う。このスキルは、その前後の判断を受け持つ。
+`uv run src/hub.py register` does the mechanical part (registering in `skills/repos.json`, automatically adding existing skills that are identical to shared ones,
+installing `.git/hooks/pre-commit` and `post-checkout`). This skill handles the decisions before and after it.
 
-| このスキルがやること | 渡す先 |
+The user reads and writes Japanese: write questions, tables and reports for the user in Japanese. `register` prints its output in Japanese; the quoted Japanese below is that output.
+
+| What this skill does | Handed to |
 |---|---|
-| 配る shared スキルを選ぶ | — |
-| `register` を実行する | — |
-| 既存スキルの振り分けをまとめる | 取り込みは skill-transfer、統合・共通化・移植性の修正は skill-share |
-| 既存のフックの仕組みに pre-commit と post-checkout を組み込む | — |
-| 配布とリポジトリ側のコミット | 配布は skill-transfer の手順 3 と同じ |
+| Choose the shared skills to distribute | — |
+| Run `register` | — |
+| Sort out the triage of existing skills | Import goes to skill-transfer; merging, sharing and portability fixes go to skill-share |
+| Wire pre-commit and post-checkout into an existing hook framework | — |
+| Distribute, and commit on the repository side | Distribution is the same as step 3 of skill-transfer |
 
-登録してよいリポジトリか（開発が続いているか、別のリポジトリのコピーでないか）はユーザーが決めている前提で進める。
+Proceed on the assumption that the user has already decided the repository may be registered (that development is ongoing, that it is not a copy of another repository).
 
-## 手順
+## Steps
 
-### 1. リポジトリを調べる
+### 1. Examine the repository
 
 ```bash
 cd <repo>
@@ -30,79 +32,79 @@ ls pyproject.toml package.json dvc.yaml Cargo.toml go.mod 2>/dev/null
 ls -a .husky .pre-commit-config.yaml 2>/dev/null; git config --get core.hooksPath
 ```
 
-- 名前は `skills/repos.json` の既存の名前と重ならない短い名前にする（ディレクトリ名から番号の接頭辞を外したものなど）。ユーザーに確認する。
-- git 管理外ならフックは設置されない。そのことをユーザーに伝えて進める。
+- Use a short name that does not collide with the existing names in `skills/repos.json` (such as the directory name with its numeric prefix removed). Confirm it with the user.
+- If the repository is not under git, no hooks are installed. Tell the user so and proceed.
 
-### 2. 配る shared スキルを選ぶ
+### 2. Choose the shared skills to distribute
 
-`skills/shared/*/SKILL.md` の description と、リポジトリの言語・構成を照らし合わせて候補を作る。
+Build the candidates by matching the description of each `skills/shared/*/SKILL.md` against the repository's languages and layout.
 
 ```bash
 cd ~/project/98_skills
 for d in skills/shared/*/; do n=$(basename "$d"); printf '%s\t%s\n' "$n" "$(sed -n 's/^description: *//p' "$d/SKILL.md" | head -1 | cut -c1-120)"; done
-jq -r '.repos | to_entries[] | "\(.key)\t\(.value.shared | join(","))"' skills/repos.json   # 似たリポジトリの選び方を参考にする
+jq -r '.repos | to_entries[] | "\(.key)\t\(.value.shared | join(","))"' skills/repos.json   # use what similar repositories chose as a reference
 ```
 
-- 言語や道具が合わないもの（Python だけのリポジトリに `typescript-lint`、`vercel-react-best-practices` など）は外す。
-- 迷うものは外して候補として示す（あとから `skills/repos.json` に足せる）。
-- 候補を「配る / 外す / 迷う」の表にしてユーザーに見せ、決めてもらう。リポジトリに既にある同名のスキルは手順 3 で扱うので、ここで決めなくてよい。
+- Leave out skills whose language or tools do not fit (`typescript-lint`, `vercel-react-best-practices`, etc. for a Python-only repository).
+- Leave out the ones you are unsure about and show them as candidates (they can be added to `skills/repos.json` later).
+- Show the candidates to the user as a table with the categories 「配る / 外す / 迷う」 (distribute / leave out / unsure) and have them decide. Same-named skills already in the repository are handled in step 3, so they need not be decided here.
 
-### 3. 登録する
+### 3. Register
 
 ```bash
 cd ~/project/98_skills
-uv run src/hub.py register <名前> <path> --shared <カンマ区切り>
+uv run src/hub.py register <repo-name> <path> --shared <comma-separated>
 ```
 
-出力の 3 つの節を読む:
-- **登録**: 自動で shared に入ったスキル（リポジトリに既にあり、ハブと同一のもの）。
-- **フック（pre-commit、post-checkout）**: 2 つとも「作った」「追記した」「書き換えた」なら完了。追記したときに「exec か exit があり〜」と出たら、既存のフックを読み、追記した部分が実行されるか確かめる。「設置しない。〜次を追記する」と出たら手順 5。
-- **既存スキルの振り分け**: 手順 4。
+Read the three sections of the output:
+- **登録** (registration): the skills that went into shared automatically (those already in the repository and identical to the hub).
+- **フック（pre-commit、post-checkout）** (hooks): done if both say 「作った」 (created), 「追記した」 (appended) or 「書き換えた」 (rewrote). If an appended one says 「exec か exit があり〜」 (there is an exec or exit…), read the existing hook and verify that the appended part gets executed. If it says 「設置しない。〜次を追記する」 (not installing… append the following), go to step 5.
+- **既存スキルの振り分け** (triage of existing skills): step 4.
 
-失敗（exit 2）なら原因（二重登録、`skills/shared` に無い名前など）を直して再実行する。
+On failure (exit 2), fix the cause (double registration, a name not in `skills/shared`, etc.) and rerun.
 
-### 4. 既存スキルを振り分ける
+### 4. Triage the existing skills
 
-`register` が表示した一覧を、1 つずつ処理する。
+Handle the list that `register` printed, one by one.
 
-| 表示 | 処理 |
+| Output | Handling |
 |---|---|
-| `skills/shared/<n> と中身が違う` | skill-share に渡す（統合して shared にするか、別の名前に分ける。同じ名前のまま own にはできない） |
-| `skills/... と同名`（global やほかのリポジトリの own） | skill-share に渡す（統合・共通化するか、別の名前に分ける） |
-| `ハブに無い` | own にするかユーザーに確認し、`uv run src/hub.py import <名前> <n>`。取り込む前後に `uv run src/hub.py check-paths` で絶対パスが無いか確かめ、あれば skill-share の portability.md に沿って直す |
+| `skills/shared/<n> と中身が違う` (content differs from `skills/shared/<n>`) | Hand it to skill-share (merge it and make it shared, or split it into a separate name. It cannot be own under the same name) |
+| `skills/... と同名` (same name as a global skill or another repository's own skill) | Hand it to skill-share (merge / share it, or split it into a separate name) |
+| `ハブに無い` (not in the hub) | Ask the user whether to make it own, then `uv run src/hub.py import <repo-name> <n>`. Before and after importing, verify with `uv run src/hub.py check-paths` that there are no absolute paths, and if there are, fix them following skill-share's portability.md |
 
-採用しないスキルは、リポジトリから消すか残すかユーザーに確認する（残すと `unmanaged` のまま `diff` と pre-commit に出続ける）。
+For skills that are not adopted, ask the user whether to delete them from the repository or keep them (if kept, they keep appearing in `diff` and pre-commit as `unmanaged`).
 
-### 5. 既存のフックの仕組みに組み込む（設置しないと表示されたとき）
+### 5. Wire into an existing hook framework (when the output says it is not installing)
 
-`register` が表示した `# >>> skills-hub >>>` から `# <<< skills-hub <<<` までを、そのリポジトリの仕組みに足す。
+Add what `register` printed from `# >>> skills-hub >>>` through `# <<< skills-hub <<<` to that repository's framework.
 
-| 仕組み | 足す場所 |
+| Framework | Where to add |
 |---|---|
-| husky（`core.hooksPath` が `.husky` を指す） | `.husky/pre-commit` と `.husky/post-checkout` の末尾（それぞれに表示された方を足す） |
-| pre-commit（`.pre-commit-config.yaml`） | `repos:` に `repo: local` のフックを足し、`entry` に表示された `if` 文を `bash -c` で実行させる。`files: ^\.claude/skills/`、`pass_filenames: false`、`always_run: false`。post-checkout は `stages: [post-checkout]`、`always_run: true` で同じように足し、`pre-commit install --hook-type post-checkout` も実行する（post-checkout の引数は `$PRE_COMMIT_CHECKOUT_TYPE` などで渡るので、表示された `"$3"` を合わせて直す） |
-| その他 | 表示された行を、その仕組みの pre-commit・post-checkout から実行されるところに足す |
+| husky (`core.hooksPath` points at `.husky`) | The end of `.husky/pre-commit` and `.husky/post-checkout` (add to each the one printed for it) |
+| pre-commit (`.pre-commit-config.yaml`) | Add a `repo: local` hook under `repos:` and have `entry` run the printed `if` statement with `bash -c`. `files: ^\.claude/skills/`, `pass_filenames: false`, `always_run: false`. Add post-checkout the same way with `stages: [post-checkout]`, `always_run: true`, and also run `pre-commit install --hook-type post-checkout` (post-checkout's arguments are passed via `$PRE_COMMIT_CHECKOUT_TYPE` and the like, so adjust the printed `"$3"` to match) |
+| Other | Add the printed lines where that framework's pre-commit and post-checkout will execute them |
 
-これらはリポジトリで管理されているファイルで、他の人のコミットにも影響する（ハブや uv が無い環境では何もしない作りだが、ハブのパスがファイルに入る）。
-足す前に、差分を見せてユーザーに確認する。チームのリポジトリで入れたくないと言われたら、`.git/hooks/pre-commit`（自分の環境だけ）に置く方法を提案する（そのときは仕組みが `.git/hooks` を使っているかを確かめる）。
+These are files managed in the repository and affect other people's commits too (they are built to do nothing in an environment without the hub or uv, but the hub's path goes into the file).
+Before adding, show the diff and confirm with the user. If the user does not want it in a team repository, propose placing it in `.git/hooks/pre-commit` (their own environment only) (in that case, verify that the framework uses `.git/hooks`).
 
-### 6. 配布してコミットする
+### 6. Distribute and commit
 
 ```bash
 cd ~/project/98_skills
 uv run src/hub.py check-paths
-uv run src/hub.py export --repo <名前>
-uv run src/hub.py diff --repo <名前>        # drift: 0
-uv run src/hub.py check-repo <名前> --path <path>   # exit 0
+uv run src/hub.py export --repo <repo-name>
+uv run src/hub.py diff --repo <repo-name>        # drift: 0
+uv run src/hub.py check-repo <repo-name> --path <path>   # exit 0
 ```
 
-リポジトリ側では `.claude/skills`、`.hub-manifest`、手順 5 で変えたフックの設定をコミットする。
-どのブランチにコミットするかはユーザーに確認する（既定のブランチなら新しいブランチを切る。関係の無い作業ブランチに混ぜない）。
-ハブ側の変更（`skills/repos.json`、取り込んだスキル）も、コミットはユーザーに言われたときだけ。
+On the repository side, commit `.claude/skills`, `.hub-manifest`, and the hook configuration changed in step 5.
+Confirm with the user which branch to commit to (on the default branch, cut a new branch. Do not mix it into an unrelated working branch).
+For the hub-side changes too (`skills/repos.json`, imported skills), commit only when the user tells you to.
 
-## 報告すること
+## What to report
 
-- 登録した名前・path・配る shared スキル（自動で入ったものを含む）。
-- pre-commit をどこに設置したか（または設置しなかった理由）。
-- 既存スキルの振り分けの結果（取り込んだもの、skill-share に渡したもの、残したもの）。
-- `diff` と `check-repo` の結果、コミットしたブランチ（またはしていないこと）。
+- The registered name, path, and the shared skills to distribute (including those added automatically).
+- Where pre-commit was installed (or why it was not installed).
+- The result of triaging the existing skills (what was imported, what was handed to skill-share, what was kept).
+- The results of `diff` and `check-repo`, and the branch committed to (or that nothing was committed).

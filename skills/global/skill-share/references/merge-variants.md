@@ -1,42 +1,42 @@
-# 改変版の統合
+# Merging variants
 
-同じ名前のスキルが `skills/shared/` と `skills/repos/<repo>/` に複数あるとき、差分を 3 種類に分けて扱う。
+When a skill of the same name exists more than once across `skills/shared/` and `skills/repos/<repo>/`, divide the differences into three kinds and handle each.
 
-## 1. 版を整理する
+## 1. Sort out the versions
 
 ```bash
 cd ~/project/98_skills
 { find skills/shared -mindepth 1 -maxdepth 1 -type d -name '<name>'; find skills/repos -mindepth 2 -maxdepth 2 -type d -name '<name>'; } | while read -r d; do
   echo "$(cd "$d" && find . -type f ! -name .DS_Store ! -path '*/__pycache__/*' -exec shasum {} + | sort -k2 | shasum | cut -c1-8)  $d"
 done
-# リポジトリにだけある未管理の版も比べるときは <repo>/.claude/skills/<name> を同じ式で足す
+# to also compare an unmanaged version that exists only in a repository, add <repo>/.claude/skills/<name> with the same expression
 ```
 
-ハッシュが同じ版は 1 つにまとめて扱う（例: ptcg と carrier が同一）。各版の最終更新は `git log -1 --format=%ci -- <dir>` で見る。
+Treat versions with the same hash as one (e.g. ptcg and carrier are identical). See each version's last update with `git log -1 --format=%ci -- <dir>`.
 
-## 2. 差分を分類する
+## 2. Classify the differences
 
-代表となる版どうしを `diff -ru` で比べ、差分の塊ごとに分類する。
+Compare representative versions with `diff -ru` and classify each hunk of the diff.
 
-| 分類 | 見分け方 | 扱い |
+| Class | How to recognize it | Handling |
 |---|---|---|
-| (a) 環境依存の値 | 絶対パス、リポジトリ名、AWS プロファイル、バケット名、ディレクトリ名、使うコマンドのパス | `portability.md` の方法で実行時に求めるか、リポジトリ側の設定から読む形にする。統合版には値を書かない |
-| (b) 振る舞いの本当の違い | 手順・選択肢・判断基準が違う。そのリポジトリにしか無い機能（例: dvc.yaml が無いリポジトリでは `repro` を出さない） | 存在確認で分岐できるなら統合版に条件として入れる。分岐が大きい・頻繁に変わるなら別の名前に分ける（同じ名前のまま own に残さない） |
-| (c) 単に古いだけ | 片方が他方の古い版。誤記の修正、追記、後から入ったルールが片方に無い | 新しい方に揃える。どちらが新しいかは更新日時と内容で判断し、迷ったらユーザーに聞く |
+| (a) Environment-dependent values | Absolute paths, repository names, AWS profiles, bucket names, directory names, paths of the commands used | Compute them at run time using the method in `portability.md`, or read them from the repository's settings. Do not write the values in the merged version |
+| (b) Real differences in behavior | The steps, options or decision criteria differ. A feature only that repository has (e.g. do not offer `repro` in a repository without dvc.yaml) | If it can branch on an existence check, put it in the merged version as a condition. If the branch is large or changes often, split it into a separate name (do not leave it as own under the same name) |
+| (c) Simply outdated | One is an older version of the other. A typo fix, an addition, or a rule added later is missing on one side | Bring it up to the newer side. Judge which is newer from the update time and the content, and ask the user when unsure |
 
-(b) か (c) か迷うもの（片方にだけある手順）は、そのリポジトリでもその手順が意味を持つか確認する。持つなら (c)、持たないなら (b)。
+When unsure between (b) and (c) (a step that exists on one side only), check whether that step is meaningful in the other repository too. If it is, (c); if not, (b).
 
-## 3. ユーザーに見せる
+## 3. Show the user
 
-次の形の表で見せ、(b) の扱いと迷った (c) を決めてもらう。
+Show a table in the following form and have the user decide the handling of (b) and any (c) you were unsure about. Write the table in Japanese, with these headers, as in this example:
 
 | 箇所 | 版ごとの内容 | 分類 | 提案 |
 |---|---|---|---|
 | キャッシュの場所 | ptcg: `/Users/.../ptcg/.dvc/cache` / reinforce: `/Users/.../05_reinforce/.dvc/cache` | a | `$MAIN/.dvc/cache` |
 | `dvc repro` の選択肢 | kaggriculture: あり / reinforce: なし | b | `dvc.yaml` があるときだけ出す |
 
-## 4. 1 つに統合するか、別の名前に分けるか
+## 4. Merge into one, or split into a separate name
 
-- 全差分が (a) と (c) → 全リポジトリを shared にする。
-- (b) が条件分岐で書ける → shared にする。分岐の条件はリポジトリの中身で判定できるもの（ファイルの有無など）にし、リポジトリ名で分岐しない。
-- (b) が条件分岐で書けない → 振る舞いの違う版を別の名前に分ける（skill-share の「別の名前に分ける」）。分けた版にも (a) の修正は入れる。同じ名前のまま own に残すと `check-duplicates` が失敗する。
+- All differences are (a) and (c) → make every repository shared.
+- (b) can be written as a conditional branch → make it shared. The branching condition must be something that can be determined from the repository's contents (whether a file exists, etc.); do not branch on the repository name.
+- (b) cannot be written as a conditional branch → split the version whose behavior differs into a separate name ("Split into a separately named skill" in skill-share). Apply the (a) fixes to the split-off version too. Leaving it as own under the same name makes `check-duplicates` fail.

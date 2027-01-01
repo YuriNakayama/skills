@@ -6,17 +6,17 @@ activation: Checking CI/CD status, fixing pipeline failures, deploying to enviro
 
 # CI/CD
 
-GitHub Actions パイプラインの監視・トラブルシューティング・デプロイ。
+Monitoring, troubleshooting and deployment of GitHub Actions pipelines.
 
 ## Commands
 
-- `/ci-fix` - バックエンド・フロントエンドの CI 状況確認と失敗時の修正
-- `/e2e-fix` - E2E テスト（Playwright）の CI 状況確認と失敗時の修正（そのスキルがあるリポジトリのみ）
-- `/deploy` - デプロイ実行（そのスキルがあるリポジトリのみ）
+- `/ci-fix` - check the CI status of the backend and frontend, and fix failures
+- `/e2e-fix` - check the CI status of the E2E tests (Playwright), and fix failures (only in repositories that have that skill)
+- `/deploy` - run a deployment (only in repositories that have that skill)
 
 ## Workflows
 
-| ワークフロー | ファイル | トリガー | 内容 |
+| Workflow | File | Trigger | Contents |
 |-------------|---------|---------|------|
 | CI Backend | `ci-backend.yml` | PR (backend/**) | ruff format/check, mypy, pytest |
 | CI Frontend | `ci-frontend.yml` | PR (frontend/**) | type-check, format:check, lint, Playwright |
@@ -26,7 +26,7 @@ GitHub Actions パイプラインの監視・トラブルシューティング�
 
 ## Environment Detection
 
-| ブランチ | 環境 |
+| Branch | Environment |
 |---------|------|
 | `main` | prod |
 | `release/*` | stg |

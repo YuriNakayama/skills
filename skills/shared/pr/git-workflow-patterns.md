@@ -6,33 +6,33 @@ version: 2.0.0
 
 # Git Workflow
 
-GitHub flow に基づく PR 作成・リリース管理。`main` が唯一の長命ブランチで、すべての変更は短命のトピックブランチからの PR として `main` にマージされる。
+PR creation and release management based on GitHub flow. `main` is the only long-lived branch, and every change is merged into `main` as a PR from a short-lived topic branch.
 
 ## Commands
 
-- `/pr` — PR 作成フロー（base は常に `main`）
-- `/release-tag` — `main` の任意コミットから semver タグを打ってリリースを切る
+- `/pr` — PR creation flow (the base is always `main`)
+- `/release-tag` — cut a release by putting a semver tag on any commit of `main`
 
 ## Branch Strategy
 
 ```
-feature/<topic>  → main   # 新機能・改善
-fix/<topic>      → main   # バグ修正・hotfix（緊急かどうかに関わらず fix）
+feature/<topic>  → main   # new features and improvements
+fix/<topic>      → main   # bug fixes and hotfixes (fix whether urgent or not)
 ```
 
-ブランチ名は短く、PR タイトルから推測できる単語にする。
+Keep branch names short, using words that can be guessed from the PR title.
 
 ## Release Strategy
 
-`develop` / `release/*` といった長命ブランチは持たない。リリースが必要になったら `main` の任意のコミット（通常 HEAD）に直接タグを打つ。詳細は `release-tag` skill を参照。
+There are no long-lived branches such as `develop` / `release/*`. When a release is needed, put a tag directly on any commit of `main` (normally HEAD). See the `release-tag` skill for details.
 
 ## Merge Style
 
-- 既定は **squash merge**。`main` の履歴を線形に保ち、PR 単位で 1 コミットになるようにする
-- マージ済みのトピックブランチは即削除（`gh pr merge --delete-branch` または GitHub UI）
+- The default is **squash merge**. Keep the history of `main` linear, with 1 commit per PR
+- Delete merged topic branches immediately (`gh pr merge --delete-branch` or the GitHub UI)
 
 ## Conventions
 
-- PR は小さく 1 トピックに絞る。複数の関心が混ざっていたら分割する
-- レビュー前にローカルで CI 相当（`ls dev/` にあるテスト用のスクリプト。例: `dev/test`、`dev/test-backend`）を通しておく
-- コミット・PR タイトル・本文はすべて日本語（リポジトリ規約）
+- Keep a PR small and limited to 1 topic. If several concerns are mixed, split it
+- Before review, pass the CI-equivalent checks locally (the test scripts listed by `ls dev/`, e.g. `dev/test`, `dev/test-backend`)
+- Commits, PR titles and PR bodies are all written in Japanese (repository convention)

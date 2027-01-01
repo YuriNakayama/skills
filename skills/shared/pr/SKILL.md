@@ -11,29 +11,29 @@ description: >
 
 # PR Creation Flow (GitHub flow)
 
-GitHub flow ベースの Pull Request 作成スキル。`main` が常にデプロイ可能な唯一の長命ブランチで、すべての変更は短命の feature / fix ブランチから `main` への PR としてマージされる。
+A skill for creating Pull Requests based on GitHub flow. `main` is the only long-lived branch and is always deployable; every change is merged as a PR into `main` from a short-lived feature / fix branch.
 
 ## Branch Strategy
 
 ```
-feature/<topic>  → main   # 新機能・改善
-fix/<topic>      → main   # バグ修正・hotfix（緊急かどうかは関係なく fix で統一）
+feature/<topic>  → main   # new features and improvements
+fix/<topic>      → main   # bug fixes and hotfixes (always fix, whether urgent or not)
 ```
 
-ブランチ名の命名は短く、目的が読み取れる単語にする（例: `feature/data-export`, `fix/login-timeout`）。 release / develop / hotfix といった長命ブランチは存在しない。リリースは `main` から直接タグを打って行う（`release-tag` skill を参照）。
+Keep branch names short, using words from which the purpose can be read (e.g. `feature/data-export`, `fix/login-timeout`). Long-lived branches such as release / develop / hotfix do not exist. Releases are made by tagging `main` directly (see the `release-tag` skill).
 
 ## Steps
 
 ### 1. Check Commit History
 
-PR の中身を頭に入れるために、本ブランチが `main` から派生して以降のコミットを見る。
+To get the contents of the PR into your head, look at the commits made since this branch diverged from `main`.
 
 ```bash
 git log --oneline main..HEAD
 git log --graph --oneline main..HEAD
 ```
 
-差分も把握しておく:
+Also get a grasp of the diff:
 
 ```bash
 git diff --stat main..HEAD
@@ -41,7 +41,7 @@ git diff --stat main..HEAD
 
 ### 2. Verify Branch and Remote State
 
-ブランチ名が `feature/*` または `fix/*` であること、リモートに push されていることを確認する。未 push なら最初に push する:
+Confirm that the branch name is `feature/*` or `fix/*` and that the branch has been pushed to the remote. If it has not been pushed, push it first:
 
 ```bash
 git branch --show-current
@@ -50,49 +50,49 @@ git push -u origin "$(git branch --show-current)"
 
 ### 3. Prepare the PR Body
 
-リポジトリのテンプレを使う。既存テンプレに無理に skill 独自セクションを足すと書式が崩れるので、**そのままコピーして埋める**:
+Use the repository's template. Forcing skill-specific sections into the existing template breaks its format, so **copy it as it is and fill it in**:
 
 ```bash
 cp .github/PULL_REQUEST_TEMPLATE.md tmp-pull-request-template.tmp
 ```
 
-`tmp-pull-request-template.tmp` を開き、各セクションを以下の流儀で埋める:
+Open `tmp-pull-request-template.tmp` and fill in each section as follows (the section names are the Japanese headings of the template):
 
-- **概要**: なぜこの PR が必要か、1〜3 行
-- **変更内容**: 「変更したファイル」ではなく「読み手が把握しておくべき変化」を箇条書き。コミット単位ではなく論理単位でまとめる
-- **コメント**: レビュアーへの注意点、レビュー観点、後続作業など補足
+- **概要**: why this PR is needed, in 1 to 3 lines
+- **変更内容**: a bulleted list of "the changes the reader should be aware of", not "the files that changed". Group by logical unit, not by commit
+- **コメント**: supplementary notes such as points for the reviewer to watch, review viewpoints and follow-up work
 
 ### 4. Pick a Label
 
-ラベルは PR の性質を一目で示すために付ける。既存のラベルから選ぶ:
+Attach a label to show the nature of the PR at a glance. Choose from the existing labels:
 
 ```bash
 gh label list
 ```
 
-迷ったら以下を目安に:
-- 機能追加: `enhancement` / `feature`
-- バグ修正: `bug` / `fix`
-- リファクタ: `refactor`
-- ドキュメント: `documentation`
+When in doubt, use the following as a guide:
+- Feature addition: `enhancement` / `feature`
+- Bug fix: `bug` / `fix`
+- Refactoring: `refactor`
+- Documentation: `documentation`
 
-リポジトリにそのラベルが無ければ `--label` を省く（無理に作らない）。
+If the repository does not have that label, omit `--label` (do not force it by creating one).
 
 ### 5. Create the Pull Request
 
-`main` を base にして PR を作成する。タイトルは「変更の主旨が独立して読める一文」にする:
+Create the PR with `main` as the base. Make the title "one sentence from which the point of the change can be read on its own":
 
 ```bash
 gh pr create \
   --base main \
   --head "$(git branch --show-current)" \
-  --title "<変更の主旨が読み取れる短いタイトル>" \
+  --title "<short title from which the point of the change can be read>" \
   --body-file tmp-pull-request-template.tmp \
   --assignee @me \
-  --label "<選んだラベル>"
+  --label "<chosen label>"
 ```
 
-複数ラベルなら `--label` を複数回繰り返す。
+For several labels, repeat `--label` several times.
 
 ### 6. Cleanup
 
@@ -100,9 +100,9 @@ gh pr create \
 rm tmp-pull-request-template.tmp
 ```
 
-## PR Template (repo 実体)
+## PR Template (the repo's actual file)
 
-`.github/PULL_REQUEST_TEMPLATE.md` の中身は以下のとおり。skill 内では独自テンプレを定義せず、これをそのまま使う:
+The contents of `.github/PULL_REQUEST_TEMPLATE.md` are as follows. Do not define a separate template inside the skill; use this as it is:
 
 ```markdown
 #### 概要
@@ -114,7 +114,7 @@ rm tmp-pull-request-template.tmp
 
 ## Commit Message Format
 
-タイトルは絵文字 + 簡潔な説明。本文は必要に応じて追加。
+The title is an emoji + a concise description. Add a body when needed.
 
 ```
 :<emoji>: <description>
@@ -137,11 +137,11 @@ rm tmp-pull-request-template.tmp
 
 ## Notes
 
-- マージ方式は **squash merge を既定** とする（main の履歴を線形に保つため）。リポジトリ設定で squash がデフォルトになっていればそれに従い、わざわざ override しない
-- PR は **小さく、1 トピック 1 PR** を心がける。複数の関心が混ざっていたらコミットを分けて 2 本に切る方が良い
-- レビュー前に CI 相当のチェック（`ls dev/` にあるテスト用のスクリプト。例: `dev/test`、`dev/test-backend`、`dev/test-bot`）をローカルで通しておくと往復が減る
-- マージ済みの feature / fix ブランチは GitHub 側で削除して構わない（`gh pr merge --delete-branch` または UI から）
+- The merge method is **squash merge by default** (to keep the history of main linear). If the repository settings already make squash the default, follow them and do not go out of your way to override
+- Keep PRs **small, 1 topic per PR**. If several concerns are mixed, it is better to separate the commits and cut them into 2 PRs
+- Passing the CI-equivalent checks locally before review (the test scripts listed by `ls dev/`, e.g. `dev/test`, `dev/test-backend`, `dev/test-bot`) reduces round trips
+- Merged feature / fix branches may be deleted on the GitHub side (`gh pr merge --delete-branch` or from the UI)
 
 ## Language
 
-すべてのユーザーへの出力、PR タイトル、PR 本文、コミットメッセージは **日本語** で書く（リポジトリ規約）。
+Write all output to the user, PR titles, PR bodies and commit messages in **Japanese** (repository convention).

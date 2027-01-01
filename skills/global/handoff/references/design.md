@@ -1,360 +1,360 @@
-# セッション引き継ぎ（handoff）設計方針
+# Session handoff: design
 
-作業中のエージェントのセッションを、途中から Mac → 開発機、開発機 → Mac へ移すための設計方針。
-03_carrier を手で移したときの手順と、そこで起きた失敗、実機での検証結果をもとにしている。
+The design for moving an agent session that is in the middle of its work from the Mac to the devbox, and from the devbox to the Mac.
+It is based on the steps used when 03_carrier was moved by hand, the failures that happened there, and the results of tests on the real machines.
 
-## 1. ねらいと範囲
+## 1. Aim and scope
 
-Mac のデスクトップアプリで進めている会話を、一言で開発機へ移し、**デスクトップアプリのまま**続けられるようにする。
+Let the user move a conversation running in the desktop app on the Mac to the devbox with one request, and continue it **still in the desktop app**.
 
-移す方式は 2 つある。
+There are two ways to move a session.
 
-| 方式 | 移した先で続ける場所 | 会話の引き継ぎ方 | 状態 |
+| Way | Where the work continues after the move | How the conversation is carried over | State |
 | --- | --- | --- | --- |
-| **アプリ方式**（主） | デスクトップアプリの SSH 接続 `remote-workbench` で開いた新しいセッション | 公式の compact の結果を、開発機の SessionStart フックで読み込ませる | 実装済み |
-| **tmux 方式** | 開発機の tmux で `--resume` した CLI セッション（スマホのアプリ、Remote Control） | 会話記録を丸ごと写す | 実装済み |
+| **App way** (main) | A new session opened on the desktop app's SSH connection `remote-workbench` | The SessionStart hook on the devbox loads the result of the official compact | Implemented |
+| **tmux way** | A CLI session resumed with `--resume` in tmux on the devbox (phone app, Remote Control) | The whole transcript is copied | Implemented |
 
-アプリ方式にした理由（実機で確かめたこと）:
+Why the app way was chosen (confirmed on the real machines):
 
-- デスクトップアプリの Code タブに出るのは、アプリ自身が動かしているセッションだけ。tmux で `--resume` した CLI セッションは一覧に出ない
-- `claude remote-control --session-id <id>` では既存の会話に付け直せない。常駐サーバーもアプリの環境選択メニューに出ない
-- アプリのセッションでは `/resume` を使えない（ターミナル専用）
-- アプリから開発機を使えるのは、SSH 接続で**新しい**セッションを始めるときだけ。そこで、会話を丸ごと写すのはあきらめ、公式の compact の結果で引き継ぐ
+- The desktop app's Code tab shows only the sessions the app itself runs. A CLI session resumed with `--resume` in tmux does not show in the list
+- `claude remote-control --session-id <id>` cannot attach again to an existing conversation. A long-running server does not show in the app's environment menu either
+- `/resume` cannot be used in an app session (it is terminal-only)
+- The app can use the devbox only when it starts a **new** session on an SSH connection. So copying the whole conversation was given up, and the conversation is carried over with the result of the official compact
 
-移すもの:
+What is moved:
 
-| 移すもの | アプリ方式 | tmux 方式 |
+| What is moved | App way | tmux way |
 | --- | --- | --- |
-| 作業ツリー | プロジェクトのファイル。`.git`、未追跡のファイル、作業データ、実行に要る秘密情報（`.env`、tfstate、tfvars など）を含み、作り直せるキャッシュは含まない（6 章）。両方式で共通 | 同左 |
-| 会話 | compact をかけた写しの会話記録（要約を読み込ませ、全文は検索用に置く） | 会話記録そのもの |
-| 実行状態 | アプリで SSH の新しいセッションを開く | 開発機の tmux で再開 |
+| Working tree | The project's files. Includes `.git`, untracked files, working data and the secrets needed to run (`.env`, tfstate, tfvars and so on); does not include caches that can be rebuilt (section 6). The same for both ways | Same as left |
+| Conversation | The transcript of a copy that compact was run on (the summary is loaded; the full text is kept for searching) | The transcript itself |
+| Running state | A new SSH session is opened in the app | Resumed in tmux on the devbox |
 
-範囲外とするもの:
+Out of scope:
 
-- プロジェクトの外にある認証情報（`~/.aws`、`~/.kaggle/kaggle.json`、gh のトークンなど）。開発機には一度だけ別の手順で用意する
-- 両側を同時に編集したときの自動マージ。検出して止めるだけにする
-- 自前の要約づくり（7 章）
+- Credentials outside the project (`~/.aws`, `~/.kaggle/kaggle.json`, the gh token and so on). They are set up on the devbox once, by a separate procedure
+- Automatic merging when both sides were edited at the same time. It is only detected and stopped
+- Making our own summary (section 7)
 
-## 2. 基本原則
+## 2. Basic principles
 
-1. **書き手は常に 1 か所**。どちらか一方だけが「持ち主（owner）」になる。持ち主でない側では作業させない（フックで止める）
-2. **転送は必ず Mac が実行する**。開発機から Mac への経路は作らない。24 時間無人で動くエージェントのいる機械から Mac のシェルに入れるようにすると、開発機側が乗っ取られたときに被害が Mac に及ぶため
-3. **移した先で Mac と同じ作業を続けられる**。プロジェクトの中にあるものは、秘密情報も作業データも含めて送る。送らないのは作り直せるキャッシュだけで、移した先で作り直す。送る秘密情報は転送前の要約にファイル名で示す（値は表示しない）
-4. **エージェント非依存**。Claude Code 固有の処理はアダプタに閉じ込める
-5. **ユーザーの承認は代行しない**。フォルダ信頼などの確認プロンプトには、スクリプトもエージェントも答えない
-6. **要約は自前で作らない**。公式の compact の結果に手を加えずに渡し、公式の改善にそのまま追従する
+1. **There is always exactly one writer**. Only one side is the owner. No work is allowed on the side that is not the owner (a hook blocks it)
+2. **Transfers are always run by the Mac**. No route is made from the devbox to the Mac. If a machine where agents run unattended 24 hours a day could get into the Mac's shell, a takeover of the devbox would spread the damage to the Mac
+3. **The same work as on the Mac can continue on the other side**. Everything inside the project is sent, including secrets and working data. Only caches that can be rebuilt are not sent; they are rebuilt on the other side. The secrets being sent are shown by file name in the summary before the transfer (values are not shown)
+4. **Agent-independent**. Processing specific to Claude Code is confined to an adapter
+5. **The user's approval is never given on their behalf**. Neither the scripts nor the agent answer confirmation prompts such as folder trust
+6. **We do not make our own summary**. The result of the official compact is passed on unmodified, so official improvements are followed as they are
 
-## 3. 使い方（利用者から見た要件）
+## 3. Usage (requirements as the user sees them)
 
-どのセッションからでも、スキル `/handoff` に自然文で頼む。
+From any session, ask the `/handoff` skill in natural language.
 
-| # | 操作する場所 | 例 | 方式 | 受けるセッション | 実際に転送するもの |
+| # | Where the user acts | Example | Way | Session that takes the request | What actually does the transfer |
 | --- | --- | --- | --- | --- | --- |
-| A | Mac アプリ | 「このセッションを開発機へ」 | アプリ | Mac の当該セッション | そのセッション（Mac） |
-| B | Mac アプリ / スマホ | 「03_carrier を開発機へ」「〇〇を Mac に戻して」 | tmux | Mac の操作用セッション | 操作用セッション（Mac） |
-| C | スマホ | 「このセッションを Mac に戻して」 | tmux | 開発機の当該セッション | Mac の常駐ウォッチャー |
-| D | スマホ | 「このセッションを開発機へ」 | アプリ（「tmux で」と頼めば tmux） | Mac の当該セッション（Remote Control 有効時） | そのセッション（Mac） |
+| A | Mac app | 「このセッションを開発機へ」 ("move this session to the devbox") | App | That session on the Mac | That session (Mac) |
+| B | Mac app / phone | 「03_carrier を開発機へ」 ("move 03_carrier to the devbox"), 「〇〇を Mac に戻して」 ("move X back to the Mac") | tmux | The control session on the Mac | The control session (Mac) |
+| C | Phone | 「このセッションを Mac に戻して」 ("move this session back to the Mac") | tmux | That session on the devbox | The watcher running on the Mac |
+| D | Phone | 「このセッションを開発機へ」 ("move this session to the devbox") | App (tmux if the user asks 「tmux で」, "in tmux") | That session on the Mac (when Remote Control is on) | That session (Mac) |
 
-- **A（アプリ方式）**: 5 章「アプリ方式の push」。デスクトップアプリに開発機のセッションが 1 つ増える。元の Mac のセッションは残るので、利用者がアーカイブする
-- **B・C（tmux 方式）**: 5 章「tmux 方式」。スマホからの経路として残す
-- **D**: デスクトップアプリのセッションなので、A と同じアプリ方式になる（新しいセッションに Remote Control を付ければスマホからも開ける）。利用者が「tmux で」と頼んだときだけ `--via tmux` で tmux 方式にする
-- 方式は `handoff push` が移すセッションの出どころから自分で選ぶ（4 章「方式の選び方」）。デスクトップアプリのセッションが、利用者の指示なしに tmux 方式で移ることはない（移るとアプリの一覧に出ず、Code タブから開けない。初版で起きた要件違反）
-- 開発機 → Mac は、今は tmux 方式の pull で戻す（Mac では CLI として再開する）。アプリで戻す流れは未確定（11 章）
-- どの経路でも **Mac が起きていてネットにつながっていること** が転送の前提
+- **A (app way)**: section 5, "Push the app way". One more session, on the devbox, appears in the desktop app. The original Mac session stays, so the user archives it
+- **B and C (tmux way)**: section 5, "tmux way". Kept as the routes from the phone
+- **D**: it is a desktop app session, so it goes the app way like A (with Remote Control on for the new session, it can be opened from the phone too). Only when the user asks 「tmux で」 ("in tmux") is `--via tmux` used to go the tmux way
+- `handoff push` picks the way by itself from where the session being moved comes from (section 4, "How the way is picked"). A desktop app session never moves the tmux way without the user saying so (if it did, it would not show in the app's list and could not be opened from the Code tab; this requirement was broken in the first version)
+- Devbox → Mac is, for now, moved back with a tmux-way pull (on the Mac it is resumed as a CLI). The flow for moving back in the app is not decided (section 11)
+- On every route, the transfer requires that **the Mac is awake and connected to the network**
 
-### 結果の報告
+### Reporting the result
 
-受けたセッションは、次をスマホで読める短さで返す。
+The session that took the request returns the following, short enough to read on a phone.
 
-- 移した先のセッション名と、どこで開くか
-- 転送したファイル数と、除外したもの
-- 中断した場合はその理由と、どうすればよいか
+- The name of the session on the other side, and where to open it
+- The number of files transferred, and what was excluded
+- If it stopped, the reason and what to do
 
-既定は「確認してから実行」の 2 段階とする。まず dry-run の要約を返し、利用者の「実行して」で本番に進む。
+The default is two steps, "confirm, then run". First the dry-run summary is returned, and the real run starts when the user says 「実行して」 ("run it").
 
-## 4. 構成
+## 4. Structure
 
-handoff は、リポジトリ remote-workbench の直下の `handoff/` を正本とするスキルとして置く。ハブ（`~/project/98_skills/skills/global/handoff/`）には、そのコピーを置いて配る。
+handoff is a skill whose source of truth is `handoff/` directly under the remote-workbench repository. A copy of it is placed in the hub (`~/project/98_skills/skills/global/handoff/`) and distributed from there.
 
 ```
 handoff/
-  ├── SKILL.md                # /handoff スキルの手順書
-  ├── bin/handoff             # 入口（bash）
+  ├── SKILL.md                # instructions for the /handoff skill
+  ├── bin/handoff             # entry point (bash)
   ├── lib/
-  │   ├── common.sh           # 設定読み込み、ログ、SSH 実行
-  │   ├── workspace.sh        # 作業ツリーの同期（rsync）と秘密情報の走査
-  │   ├── state.sh            # 持ち主の記録（マニフェスト）と依頼
-  │   ├── app.sh              # アプリ方式（push --via app、受け取り箱、session-start）
-  │   ├── devbox-tools.sh     # 開発機に terraform・aws・runpodctl を入れる（setup / creds から使う）
+  │   ├── common.sh           # loading settings, logging, running over SSH
+  │   ├── workspace.sh        # syncing the working tree (rsync) and scanning for secrets
+  │   ├── state.sh            # the owner record (manifest) and requests
+  │   ├── app.sh              # app way (push --via app, inbox, session-start)
+  │   ├── devbox-tools.sh     # installs terraform, aws and runpodctl on the devbox (used by setup / creds)
   │   └── agents/
-  │       ├── claude.sh       # Claude Code アダプタ
-  │       └── codex.sh        # 将来の Codex アダプタ
-  ├── .handoffallow           # このフォルダの走査の当たりを一覧に出さない（パターン定義、設計書、テストのダミー鍵）
-  ├── config/handoff.conf.example   # 設定の例（実ファイルは ~/.config/workbench/handoff.conf。git 管理外）
-  ├── references/design.md    # この設計書
+  │       ├── claude.sh       # Claude Code adapter
+  │       └── codex.sh        # future Codex adapter
+  ├── .handoffallow           # keeps this folder's scan hits off the list (pattern definitions, the design document, dummy keys in tests)
+  ├── config/handoff.conf.example   # example settings (the real file is ~/.config/workbench/handoff.conf; not under git)
+  ├── references/design.md    # this design document
   └── test/
-      ├── handoff.bats        # テスト（開発機を同じ機械の別 HOME に見立てる）
-      └── app.bats            # アプリ方式のテスト（claude コマンドは偽物に置き換える）
+      ├── handoff.bats        # tests (another HOME on the same machine stands in for the devbox)
+      └── app.bats            # tests of the app way (the claude command is replaced with a fake)
 ```
 
-### コマンド
+### Commands
 
 ```
-handoff push <folder|session> [--self] [--session <id>] [--via auto|app|tmux] [--dry-run]   # Mac → 開発機（Mac で実行）
-handoff pull <folder|session> [--dry-run]                             # 開発機 → Mac（Mac で実行。tmux 方式）
-handoff request pull [--self]                                         # 開発機で実行。Mac への戻しを依頼する
-handoff watch                                                         # Mac で常駐。開発機の依頼を拾って pull する
-handoff status [<folder>] [--repair]                                  # 持ち主、セッション ID、最終同期
-handoff control start                                                 # Mac に操作用セッションを立てる
-handoff session-start                                                 # 開発機の SessionStart フック（アプリ方式）
-handoff guard                                                         # PreToolUse フック
+handoff push <folder|session> [--self] [--session <id>] [--via auto|app|tmux] [--dry-run]   # Mac → devbox (run on the Mac)
+handoff pull <folder|session> [--dry-run]                             # devbox → Mac (run on the Mac; tmux way)
+handoff request pull [--self]                                         # run on the devbox; asks for a move back to the Mac
+handoff watch                                                         # runs continuously on the Mac; picks up the devbox's requests and pulls
+handoff status [<folder>] [--repair]                                  # owner, session ID, last sync
+handoff control start                                                 # starts the control session on the Mac
+handoff session-start                                                 # SessionStart hook on the devbox (app way)
+handoff guard                                                         # PreToolUse hook
 ```
 
-- `--via` の既定は `auto`（設定 `HANDOFF_VIA` で変えられる）。`app` と `tmux` を明示すればそれに従う
-- `<folder|session>` に名前を付けずにフォルダを渡すときは、`--session <id>` で移すセッションを指定できる（「移す単位」の止まる場合に使う）
+- The default for `--via` is `auto` (it can be changed with the setting `HANDOFF_VIA`). If `app` or `tmux` is given explicitly, that is followed
+- When a folder is passed as `<folder|session>` without naming a session, `--session <id>` can specify the session to move (used in the case where "The unit to move" stops)
 
-### 方式の選び方（`--via auto`）
+### How the way is picked (`--via auto`)
 
-移すセッションの出どころで決める。
+It is decided by where the session being moved comes from.
 
-| 移すセッション | handoff を実行したセッション | 方式 |
+| Session being moved | Session that ran handoff | Way |
 | --- | --- | --- |
-| デスクトップアプリ | デスクトップアプリ | app |
-| デスクトップアプリ | CLI・tmux（操作用セッションなど） | tmux（出力に NOTE を出す） |
-| CLI・tmux | どれでも | tmux |
+| Desktop app | Desktop app | app |
+| Desktop app | CLI or tmux (such as the control session) | tmux (a NOTE is printed in the output) |
+| CLI or tmux | Any | tmux |
 
-- 出どころの判定: `--self` では環境変数 `CLAUDE_CODE_ENTRYPOINT`（デスクトップアプリのセッションは `claude-desktop`、CLI は `cli`）。他のセッションは、会話記録の各行の `"entrypoint"` のうち最後のもの（アプリで始めて後で CLI や tmux で再開したセッションは `cli` になる）
-- この Mac で確かめたこと（2026-12）: デスクトップアプリのセッションの環境に `CLAUDE_CODE_ENTRYPOINT=claude-desktop`（ほかに `__CFBundleIdentifier=com.anthropic.claudefordesktop`、`CLAUDE_CODE_DESKTOP_APP_VERSION`）がある。最近の会話記録 149 件のうち、`claude-desktop` だけが 101 件、`cli` だけが 25 件、両方が 23 件（アプリのセッションを CLI・tmux で再開したもの）
-- アプリ方式は、新しいセッションをアプリのセッション開始ツールで開く必要があるので、handoff を実行したのがデスクトップアプリのセッションのときだけ選ぶ。それ以外でデスクトップアプリのセッションを tmux 方式で移すときは、アプリの一覧に出なくなることを要約に NOTE として出す
-- 要約の `via:` 行に、選んだ方式と理由を出す
-- `<folder|session>` には、フォルダ（絶対パスか `~/project` からの相対パス）か、アプリに出るセッション名を渡せる。セッション名からは、会話記録の `custom-title` などをもとに ID と作業場所を引く
+- How the origin is determined: with `--self`, the environment variable `CLAUDE_CODE_ENTRYPOINT` (`claude-desktop` for a desktop app session, `cli` for the CLI). For other sessions, the last `"entrypoint"` among the transcript's lines (a session started in the app and later resumed in the CLI or tmux becomes `cli`)
+- Confirmed on this Mac (2026-12): the environment of a desktop app session has `CLAUDE_CODE_ENTRYPOINT=claude-desktop` (and also `__CFBundleIdentifier=com.anthropic.claudefordesktop` and `CLAUDE_CODE_DESKTOP_APP_VERSION`). Of the 149 most recent transcripts, 101 had only `claude-desktop`, 25 had only `cli`, and 23 had both (app sessions resumed in the CLI or tmux)
+- The app way needs the new session to be opened with the app's start-session tool, so it is picked only when handoff was run from a desktop app session. When a desktop app session is moved the tmux way from anywhere else, the summary prints a NOTE that it will no longer show in the app's list
+- The `via:` line of the summary shows the way picked and the reason
+- `<folder|session>` takes a folder (an absolute path, or a path relative to `~/project`) or a session name shown in the app. From a session name, the ID and the working location are looked up from the transcript's `custom-title` and the like
 
-### 移す単位
+### The unit to move
 
-移す単位（以下「プロジェクト」）は、`~/project` 直下に限らない。セッションの作業場所から次のように決め、`~/project` からの相対パス（例: `03_carrier`、`99_temp/test`）で表す。開発機では `/data/work` の下の同じ相対パスに置く。
+The unit to move (below, the "project") is not limited to folders directly under `~/project`. It is decided from the session's working location as follows, and written as a path relative to `~/project` (e.g. `03_carrier`, `99_temp/test`). On the devbox it is placed at the same relative path under `/data/work`.
 
-- セッションを**開いたフォルダ**（会話記録の置き場所の名前と一致する最初の `cwd`）で決める。途中で `cd` した先ではない
-- git リポジトリの中なら、リポジトリの最上位（サブフォルダで開いたセッションでも、リポジトリ全体を移す）
-- そうでなければ、セッションを開いたフォルダそのもの（親や隣のフォルダは移さない）
-- ただし、git でないフォルダで開いたセッションが、その下の git リポジトリへ `cd` して作業していたら、そのリポジトリを移す（例: `~/project/01_kaggle` で開き `01_kaggle/gga` で作業 → `01_kaggle/gga`）
-- 決まった単位が git でないフォルダで、その下に git リポジトリがあるときは、移さずに止まり（`STOPPED: ... holds git repositories`）、リポジトリの一覧と、フォルダを指定し直すコマンド（`handoff push <folder> --session <id>`）を示す。親フォルダごと移すと、関係のないリポジトリと秘密情報まで送るため（実際に、`01_kaggle` ごと移して無関係のリポジトリ 3 つと秘密情報のファイル 22 個を送った）。フォルダを明示したときは止まらない
-- `~/project` そのもので開いたセッションは移せない（全プロジェクトを送ることになるため）
+- It is decided by the folder the session was **opened in** (the first `cwd` that matches the name of the place the transcript is stored in), not by where it `cd`'d to later
+- Inside a git repository, it is the top level of the repository (even for a session opened in a subfolder, the whole repository is moved)
+- Otherwise, it is the folder the session was opened in itself (parent and sibling folders are not moved)
+- However, if a session opened in a folder that is not a git repository `cd`'d into a git repository under it and worked there, that repository is moved (e.g. opened in `~/project/01_kaggle` and worked in `01_kaggle/gga` → `01_kaggle/gga`)
+- When the unit decided is a folder that is not a git repository and there are git repositories under it, it stops without moving (`STOPPED: ... holds git repositories`) and shows the list of repositories and the command to specify the folder again (`handoff push <folder> --session <id>`). Moving the whole parent folder would send unrelated repositories and secrets too (in fact, moving all of `01_kaggle` sent 3 unrelated repositories and 22 secret files). It does not stop when the folder is given explicitly
+- A session opened in `~/project` itself cannot be moved (it would send every project)
 
-相対パスには日本語を使える。空白と、シェルや rsync で意味を持つ記号は使えない。マニフェストと受け取り箱の名前は `/` を `%2F` にしたもの、tmux の名前は英数字以外を `_` にしたものを使う。ガードは作業場所から `~/project` に向かって遡り、最初に見つかったマニフェストで判定する。
+Japanese can be used in the relative path. Spaces, and symbols that have a meaning to the shell or rsync, cannot. The names of the manifest and the inbox use the path with `/` replaced by `%2F`; the tmux name uses it with every non-alphanumeric character replaced by `_`. The guard walks up from the working location toward `~/project` and decides by the first manifest it finds.
 
-### 設定（git 管理外）
+### Settings (not under git)
 
-`~/.config/workbench/handoff.conf` に、シェルの変数として書く（bash 3.2 でも読めるように TOML はやめた）。項目は `config/handoff.conf.example` を参照。開発機側の設定は `handoff install-remote` が書く。
+Written as shell variables in `~/.config/workbench/handoff.conf` (TOML was dropped so that bash 3.2 can read it too). See `config/handoff.conf.example` for the items. The settings on the devbox side are written by `handoff install-remote`.
 
-### フックとスキルの配布
+### Distributing the hooks and the skill
 
-- `handoff install`（Mac）と `handoff install-remote`（開発機）が、ユーザー設定 `~/.claude/settings.json` に次を登録する。何度実行しても 1 つだけ
-  - PreToolUse: `handoff guard`（両側）
-  - SessionStart（matcher `startup`）: `handoff session-start`（開発機のみ）
-- `/handoff` の正本はハブ（`~/project/98_skills/skills/global/handoff`）に置く。Mac にはハブの export で配り、開発機には `handoff install-remote` が `~/.claude/skills/handoff` を写す。スクリプト本体も `install-remote` が開発機の `~/.local/share/workbench/handoff` に置く
+- `handoff install` (Mac) and `handoff install-remote` (devbox) register the following in the user settings `~/.claude/settings.json`. However many times they are run, there is only one of each
+  - PreToolUse: `handoff guard` (both sides)
+  - SessionStart (matcher `startup`): `handoff session-start` (devbox only)
+- The source of truth for `/handoff` is placed in the hub (`~/project/98_skills/skills/global/handoff`). It is distributed to the Mac by the hub's export, and `handoff install-remote` copies `~/.claude/skills/handoff` to the devbox. `install-remote` also places the scripts themselves in `~/.local/share/workbench/handoff` on the devbox
 
-## 5. 処理の流れ
+## 5. Flow of processing
 
-### アプリ方式の push（Mac → 開発機）
+### Push the app way (Mac → devbox)
 
-役割分担:
+Division of roles:
 
-| 担当 | すること |
+| Who | What it does |
 | --- | --- |
-| `handoff push --via app`（シェル） | compact をかけた写しを作り、作業ツリーと一緒に開発機へ送る。持ち主を devbox にする |
-| スキルを実行した Claude（Mac のセッション） | アプリのセッション開始ツールで、SSH の `remote-workbench` の同じフォルダに新しいセッションを開く |
-| 開発機の SessionStart フック | 受け取り箱を見つけ、compact の結果を新しいセッションに読み込ませる |
+| `handoff push --via app` (shell) | Makes a copy with compact run on it and sends it to the devbox together with the working tree. Sets the owner to devbox |
+| The Claude that ran the skill (the Mac session) | Opens a new session in the same folder on the SSH connection `remote-workbench`, with the app's start-session tool |
+| The SessionStart hook on the devbox | Finds the inbox and loads the result of compact into the new session |
 
-開発機で `claude` を起動するのは handoff ではなくアプリ。
+It is the app, not handoff, that starts `claude` on the devbox.
 
-手順:
+Steps:
 
-1. 利用者が Mac のアプリの会話で `/handoff` に「このセッションを開発機へ」と頼む
-2. スキルが `handoff push --self --dry-run` の要約を返し、利用者の「実行して」で本番に進む（方式は push が選ぶ。`via:` 行が `app` であることを確かめる）
-3. 前提の確認と作業ツリーの走査は、tmux 方式と同じ
-   - 会話記録はセッション ID で探す（`~/.claude/projects/*/<ID>.jsonl`）。セッションが開いたフォルダと別のフォルダ（下のリポジトリなど）で作業していても見つける
-4. Mac で、会話の写しに公式の compact をかける
+1. In a conversation in the app on the Mac, the user asks `/handoff` 「このセッションを開発機へ」 ("move this session to the devbox")
+2. The skill returns the summary of `handoff push --self --dry-run`, and goes on to the real run when the user says 「実行して」 ("run it") (push picks the way. Check that the `via:` line says `app`)
+3. Checking the preconditions and scanning the working tree are the same as the tmux way
+   - The transcript is found by session ID (`~/.claude/projects/*/<ID>.jsonl`). It is found even if the session worked in a folder other than the one it was opened in (such as a repository under it)
+4. On the Mac, the official compact is run on a copy of the conversation
 
    ```
-   claude -p --resume <ID> --fork-session --output-format json "/compact <引き継ぎ用の指示>"
+   claude -p --resume <ID> --fork-session --output-format json "/compact <handoff instructions>"
    ```
 
-   - 元の会話記録は変わらない（ハッシュで確認済み）。写しの会話記録に、区切りの記録（`compact_boundary`）と要約が書かれる
-   - 写しの ID は出力の `session_id` から取る。取れなければ、新しくできた会話記録を探す
-   - 引き継ぎ用の指示は、要約に残してほしい観点だけを書く（`HANDOFF_COMPACT_PROMPT`）。要約の形そのものは公式に任せる
-   - 写しに区切りが無ければ、何も送らずに止める
-5. 写しの会話記録を、秘密情報のパターンで走査する。全文が開発機に置かれるため。当たれば行番号だけを示して止める。害がないと分かっている場合だけ、利用者の指示で `--allow-transcript-hits` を付けて送る
-6. 作業ツリーを rsync し、写しの会話記録を開発機の受け取り箱へ送る（8 章）。送ったら Mac 側の写しは消す
-7. マニフェストを両側に書き、持ち主を devbox にする。以後、元の Mac のセッションでファイルを変えようとするとガードが止める
-8. 出力の最後に `open-session: host=<SSH の名前> cwd=<開発機のフォルダ>` と `session-title: <元の名前> (devbox)` を出し、どこから開けるか（デスクトップアプリの一覧、Remote Control を入れればスマホと claude.ai/code）を添える。スキルを実行した Claude は、アプリのセッション開始ツール（target ssh、host と cwd はこの行のもの、名前は `session-title:` のもの）で新しいセッションを開き、「引き継いだ作業の続きをして」と最初の指示を送る。続けて、新しいセッションの Remote Control を入れ（スマホからも開けるように）、元のセッションの名前に「(moved to devbox)」を付ける（アプリの一覧で見分けられるように。issue #4）
-9. 開発機の SessionStart フックが、受け取り箱の compact の結果を読み込ませる（次節）
-10. 元のセッションは「移しました。以後は〇〇で」と返して終わる。利用者が元のセッションをアーカイブする
+   - The original transcript does not change (confirmed by hash). The boundary record (`compact_boundary`) and the summary are written to the copy's transcript
+   - The copy's ID is taken from `session_id` in the output. If it cannot be taken, the newly created transcript is looked for
+   - The handoff instructions say only which points the summary should keep (`HANDOFF_COMPACT_PROMPT`). The form of the summary itself is left to the official compact
+   - If the copy has no boundary, it stops without sending anything
+5. The copy's transcript is scanned with the secret patterns, because the full text is placed on the devbox. If there are hits, it shows only the line numbers and stops. Only when they are known to be harmless is it sent with `--allow-transcript-hits`, on the user's instruction
+6. The working tree is rsynced, and the copy's transcript is sent to the inbox on the devbox (section 8). Once sent, the copy on the Mac side is deleted
+7. The manifest is written on both sides and the owner is set to devbox. From then on, the guard blocks any attempt to change files in the original Mac session
+8. At the end of the output it prints `open-session: host=<SSH name> cwd=<folder on the devbox>` and `session-title: <original name> (devbox)`, and adds where it can be opened from (the desktop app's list, and with Remote Control on, the phone and claude.ai/code). The Claude that ran the skill opens a new session with the app's start-session tool (target ssh, host and cwd from that line, the name from `session-title:`) and sends "continue the handed-over work" as the first instruction. It then turns on Remote Control for the new session (so it can also be opened from the phone) and adds "(moved to devbox)" to the original session's name (so the two can be told apart in the app's list; issue #4)
+9. The SessionStart hook on the devbox loads the result of compact from the inbox (next subsection)
+10. The original session replies "Moved. From now on, continue in X" and ends. The user archives the original session
 
-### SessionStart フック（開発機）
+### SessionStart hook (devbox)
 
-`handoff session-start` は、フックの入力（JSON）の `cwd`、`source`、`session_id` を読む。どこで失敗しても何も出さずに終わり、セッションの開始は妨げない。
+`handoff session-start` reads `cwd`, `source` and `session_id` from the hook's input (JSON). Wherever it fails, it ends without printing anything and does not get in the way of the session starting.
 
-1. 開発機でなければ、または `source` が `startup` でなければ何もしない（`resume` や `compact` で読み込み直さない）
-2. `cwd` からプロジェクトを決め、受け取り箱 `inbox/<key>/` を探す。無い、または使用済みなら何もしない
-3. 写しの会話記録のうち、**最後の `compact_boundary` より後ろ**の `user` / `assistant` / `attachment` の記録を、並べ替えず、書き換えずに文字にする
-   - 文章はそのまま、ツールの呼び出しと結果は `[tool use: 名前] 入力` / `[tool result] 結果` の形にする。thinking は入れない
-   - 前のセッションの環境を表す attachment（ツール・エージェント・スキル・MCP の一覧、環境、モデル）は入れない。新しいセッションは開発機の環境で自分の一覧を持つため（実例では、区切りの後ろ約 60KB のうち大半がこれだった）
-4. 先頭に引き継ぎの説明を付ける。「Mac のセッション〇〇を移して引き継いだ。作業場所は Mac の A から開発機の B に変わった。元の会話の全文は `<受け取り箱>/transcript.jsonl` にあり、要約にない細部が要るときは検索すること」
-5. `hookSpecificOutput.additionalContext` で返す
-6. 受け取り箱に使用済みの印（`consumed_at`、`consumed_by`）を付ける。同じ要約を二度読み込ませない
-7. 開発機のマニフェストの `session_id` を、新しいセッションの ID に書き換える。Mac への pull（tmux 方式）はこの ID の会話記録を持ち帰る
+1. If this is not the devbox, or `source` is not `startup`, it does nothing (it does not load again on `resume` or `compact`)
+2. It decides the project from `cwd` and looks for the inbox `inbox/<key>/`. If there is none, or it is already consumed, it does nothing
+3. Of the copy's transcript, the `user` / `assistant` / `attachment` records **after the last `compact_boundary`** are turned into text, without reordering or rewriting
+   - Prose is kept as it is; tool calls and results take the form `[tool use: name] input` / `[tool result] result`. Thinking is not included
+   - Attachments that describe the previous session's environment (the lists of tools, agents, skills and MCP servers, the environment, the model) are not included, because the new session has its own lists in the devbox's environment (in a real example, these were most of the roughly 60KB after the boundary)
+4. An explanation of the handoff is put at the top: "The Mac session X was moved and this session continues it. The working location changed from A on the Mac to B on the devbox. The full text of the original conversation is in `<inbox>/transcript.jsonl`; search it when you need details the summary does not have"
+5. It is returned in `hookSpecificOutput.additionalContext`
+6. The inbox is marked as consumed (`consumed_at`, `consumed_by`). The same summary is not loaded twice
+7. `session_id` in the devbox's manifest is rewritten to the new session's ID. A pull to the Mac (tmux way) brings back the transcript with this ID
 
-区切りが見つからないときは、「要約が見つからない」と全文の置き場所だけを 1 行で伝える。
+When no boundary is found, it says in one line only that no summary was found and where the full text is.
 
-公式に依存するのは、`compact_boundary` の記録の形と、区切りの後ろに要約が続く並び方だけ。
+The only things that depend on the official implementation are the form of the `compact_boundary` record and the order in which the summary follows the boundary.
 
-確認済み:
+Confirmed:
 
-- SSH 接続のセッションでも、開発機の SessionStart フックが動く
-- 約 28KB の本物の compact 要約を additionalContext で渡すと、新しいセッションはファイルを読まずに使えた。フックは一度だけ動いた
-- 新しいセッションは、送った会話記録の全文を検索して、要約にない細部も正しく答えた
-- Mac の CLI（2.1.322）で、アプリ（2.1.341）が書いた会話記録の写しに compact をかけられた。`--output-format json` の `session_id` で写しの ID を取れた
+- The SessionStart hook on the devbox runs for a session on an SSH connection too
+- When a real compact summary of about 28KB was passed in additionalContext, the new session could use it without reading any file. The hook ran only once
+- The new session searched the full text of the transcript that was sent and answered correctly about details not in the summary
+- The Mac's CLI (2.1.322) could run compact on a copy of a transcript written by the app (2.1.341). The copy's ID could be taken from `session_id` of `--output-format json`
 
-### compact と完全には同じにならない点
+### Where it is not exactly the same as compact
 
-アプリ方式は、元のセッションに compact をかけるのとは違い、**別の新しいセッション**になる。次は引き継がない。
+Unlike running compact on the original session, the app way results in **a separate, new session**. The following are not carried over.
 
-- 環境・ツール・権限の設定（開発機側の設定になる）
-- 実行中のもの（バックグラウンドのコマンド、サブエージェントなど）
-- 秘密情報のファイル（6 章の除外）
-- セッションの ID と、アプリ上の履歴
-- compact が区切りの前に残した直近の記録（`compactMetadata.preservedMessages`）。区切りの後ろだけを渡す
+- Environment, tool and permission settings (the devbox side's settings apply)
+- Things that are running (background commands, subagents and so on)
+- Secret files (the exclusions in section 6)
+- The session's ID, and its history in the app
+- The most recent records that compact kept before the boundary (`compactMetadata.preservedMessages`). Only what follows the boundary is passed
 
-### tmux 方式
+### tmux way
 
-スマホからの経路（B〜D）として残す。
+Kept as the routes from the phone (B to D).
 
-**push（Mac → 開発機）**
+**push (Mac → devbox)**
 
-1. 前提を確認する。持ち主が Mac であること、開発機に届くこと、エージェントの CLI が入っていること
-2. 移し元のセッションの状態を確認する
-   - 別のセッションを移す場合: 会話記録のうち時刻付きの最後の記録が 30 秒以上前なら、止まっているとみなす。動いていそうなら中断する。名前の付与や Remote Control の接続で書き足される時刻なしの記録は数えない
-   - 自分自身を移す場合: 動いているのは当然なので、この確認は省く（下記「自分自身の移動」）
-3. 作業ツリーを走査する。転送対象の件数と大きさ、送る秘密情報のファイル名を示す。合計が 1GB を超えるときは `--large` が要る
-4. 作業ツリーを rsync する（削除も反映し、消すファイルは移し先の退避場所に残す）
-5. アダプタで会話記録を書き出し、移した先の cwd に合わせた場所へ置く
-6. マニフェストを両側に書く。持ち主を devbox にし、セッション ID と時刻を記録する。Mac 側には、送ったファイルの一覧（パス・大きさ・更新時刻）を残す
-7. tmux 方式: 開発機の tmux セッション `<project>` で、エージェントを再開する（`claude --remote-control <名前> --resume <id>`）。同じ tmux の別ウィンドウで、キャッシュの作り直し（6 章）を始める
-8. 引き継ぎメッセージを送る（7 章）。信頼プロンプトが出ていれば、その旨を報告して終える
-   - アプリ方式: 7・8 の代わりに、compact をかけた写しを開発機の受け取り箱に送り、開発機で裏でキャッシュの作り直しを始める。利用者がアプリで SSH の新しいセッションを開くと、SessionStart フックが要約を読み込ませる
-9. 移し元のセッションの Remote Control を切るよう伝える。再開した会話は、記録にある同じ claude.ai のセッションにつなぎ直すため、両方がつながっていると取り合いになる
+1. Check the preconditions: the owner is the Mac, the devbox is reachable, and the agent's CLI is installed
+2. Check the state of the source session
+   - When moving another session: if the last timestamped record in the transcript is 30 seconds old or more, it is taken to be stopped. If it looks active, abort. Records without a timestamp, which are appended when a name is given or Remote Control connects, are not counted
+   - When moving itself: it is of course active, so this check is skipped ("Moving itself" below)
+3. Scan the working tree. Show the number and size of what will be transferred and the file names of the secrets being sent. When the total is over 1GB, `--large` is needed
+4. rsync the working tree (deletions are applied too, and the files being removed are kept in the backup location on the destination)
+5. Export the transcript with the adapter and place it at the location that matches the cwd on the other side
+6. Write the manifest on both sides. Set the owner to devbox and record the session ID and the time. On the Mac side, keep the list of files sent (path, size, modification time)
+7. tmux way: resume the agent in the tmux session `<project>` on the devbox (`claude --remote-control <name> --resume <id>`). In another window of the same tmux, start rebuilding the caches (section 6)
+8. Send the handover message (section 7). If a trust prompt is showing, report that and end
+   - App way: instead of 7 and 8, send the copy with compact run on it to the inbox on the devbox, and start rebuilding the caches in the background on the devbox. When the user opens a new SSH session in the app, the SessionStart hook loads the summary
+9. Tell the user to turn off Remote Control of the source session. The resumed conversation reconnects to the same claude.ai session that is in the record, so if both are connected they compete for it
 
-**pull（開発機 → Mac）**
+**pull (devbox → Mac)**
 
-1. 持ち主が devbox であることを確認する
-2. 開発機のエージェントが止まるのを待つ。会話記録が 30 秒更新されなくなったら、tmux に `/exit` を送り、終了を確かめる。エージェントが確認プロンプト（フォルダ信頼など）で止まっているときは、キーを送ると答えてしまうので、送らずにウィンドウを閉じる。アプリ方式で移したものは tmux に無いので、止まるのを待つだけ
-3. **衝突を検出する**。push 時に記録したファイルの一覧（パス・大きさ・更新時刻）と、Mac 側の今の状態を比べる。Mac 側が変わっていたら中断し、差分を示す。`--force` を付けた場合は、Mac 側を退避（`~/.local/state/workbench/handoff/backup/<project>-<時刻>/`）してから上書きする
-4. 作業ツリーと会話記録を逆向きに rsync する（除外と削除の扱いは push と同じ。消すファイルは Mac の退避場所に残す）
-5. 持ち主を mac に戻す
-6. Mac の tmux セッション `<project>` で、Remote Control 付きで再開し、引き継ぎメッセージを送る。開発機でロックファイルが変わっていれば、Mac でもキャッシュを作り直す。デスクトップアプリの一覧には出ないので、アプリの Code タブや claude.ai/code から開く
+1. Check that the owner is devbox
+2. Wait for the agent on the devbox to stop. Once the transcript has not been updated for 30 seconds, send `/exit` to tmux and confirm that it exited. When the agent is stopped at a confirmation prompt (such as folder trust), sending keys would answer it, so close the window without sending. A session moved the app way is not in tmux, so only wait for it to stop
+3. **Detect conflicts**. Compare the list of files recorded at push time (path, size, modification time) with the current state of the Mac side. If the Mac side has changed, abort and show the differences. With `--force`, back up the Mac side (`~/.local/state/workbench/handoff/backup/<project>-<time>/`) and then overwrite
+4. rsync the working tree and the transcript in the opposite direction (exclusions and deletions are handled as in push; the files being removed are kept in the backup location on the Mac)
+5. Set the owner back to mac
+6. Resume with Remote Control in the tmux session `<project>` on the Mac, and send the handover message. If a lock file changed on the devbox, rebuild the caches on the Mac too. It does not show in the desktop app's list, so open it from the app's Code tab or claude.ai/code
 
-**自分自身の移動**
+**Moving itself**
 
-- Mac → 開発機（D）: 当該セッションが `handoff push --self` を実行する。自分の ID は、Claude Code がツールに渡す環境変数 `CLAUDE_CODE_SESSION_ID` から取る（デスクトップアプリと CLI の両方で確認済み）。セッションを始めた場所がプロジェクトの下のフォルダなら、その相対パス（`subdir`）をマニフェストに残し、移し先でも同じ場所で再開する
-- 開発機 → Mac（C）: 当該セッションが `handoff request pull --self` を実行する。開発機の `~/.local/state/workbench/handoff/requests/<id>.json` に依頼を置くだけで、転送はしない。Mac のウォッチャーが SSH で依頼を拾って pull を実行し、結果（成功・中断理由）を依頼ファイルに書き戻す
+- Mac → devbox (D): the session itself runs `handoff push --self`. Its own ID is taken from the environment variable `CLAUDE_CODE_SESSION_ID`, which Claude Code passes to tools (confirmed for both the desktop app and the CLI). If the session was started in a folder under the project, that relative path (`subdir`) is kept in the manifest, and it is resumed in the same place on the other side
+- Devbox → Mac (C): the session itself runs `handoff request pull --self`. It only places a request in `~/.local/state/workbench/handoff/requests/<id>.json` on the devbox and does not transfer anything. The watcher on the Mac picks up the request over SSH, runs the pull, and writes the result (success, or the reason it stopped) back to the request file
 
-### ガード（持ち主でない側での作業を止める）
+### Guard (blocking work on the side that is not the owner)
 
-Claude Code の PreToolUse フックで、cwd のプロジェクトのマニフェストを見る。持ち主がこちら側でなければ、ファイルを変える操作（Edit・Write・MultiEdit・NotebookEdit・Bash）を拒否し、「このセッションは〇〇へ移動済み」と理由を返す。`handoff` 自身の呼び出しは通す。フックは Mac と開発機の両方に、ユーザー設定として入れる。どちらの方式でも同じように働く。
+A Claude Code PreToolUse hook looks at the manifest of the cwd's project. If the owner is not this side, it denies operations that change files (Edit, Write, MultiEdit, NotebookEdit, Bash) and returns the reason, "this session has been moved to X". Calls to `handoff` itself are let through. The hook is installed as a user setting on both the Mac and the devbox. It works the same for either way.
 
-## 6. 作業ツリーの同期
+## 6. Syncing the working tree
 
-移した先で、Mac と同じ作業をそのまま続けられることを目標にする。
+The goal is that the same work as on the Mac can continue as it is on the other side.
 
-### 何を送るか
+### What is sent
 
-| 区分 | 例 | 扱い |
+| Category | Examples | Handling |
 | --- | --- | --- |
-| コード | git 管理のファイル、未追跡のファイル、`.git` | 送る |
-| 秘密情報 | `.env`、`.env.*`、`*.tfstate*`、`*.tfvars`、`backend.hcl`、`*.pem` | 送る。要約にファイル名を示す |
-| 作業データ | `data/`、出力、git ワークツリー（`.claude/worktrees/`） | 送る |
-| キャッシュ | `.venv/`、`node_modules/`、`__pycache__/`、`.mypy_cache/`、`.ruff_cache/`、`.pytest_cache/`、`.ipynb_checkpoints/`、`.next/`、`.terraform/`、`.DS_Store` | 送らない。移した先で作り直す |
-| SSH の秘密鍵 | `id_rsa*`、`id_ecdsa*`、`id_ed25519*` | 送らない（プロジェクトの実行に要らない） |
+| Code | Files under git, untracked files, `.git` | Sent |
+| Secrets | `.env`, `.env.*`, `*.tfstate*`, `*.tfvars`, `backend.hcl`, `*.pem` | Sent. The file names are shown in the summary |
+| Working data | `data/`, outputs, git worktrees (`.claude/worktrees/`) | Sent |
+| Caches | `.venv/`, `node_modules/`, `__pycache__/`, `.mypy_cache/`, `.ruff_cache/`, `.pytest_cache/`, `.ipynb_checkpoints/`, `.next/`, `.terraform/`, `.DS_Store` | Not sent. Rebuilt on the other side |
+| SSH private keys | `id_rsa*`, `id_ecdsa*`, `id_ed25519*` | Not sent (not needed to run the project) |
 
-- 除外は rsync に**配列**で渡す。zsh で引用符なしの変数に入れると分割されず、除外が効かない（03_carrier で起きた）。スクリプトは bash で書き、`"${EXCLUDES[@]}"` で渡す
-- プロジェクトごとの追加除外は `.handoffignore`（rsync の `--exclude-from`）。取り直せる大きなデータなどに使う
-- Mac は arm64、開発機は x86_64。`.venv` などは写しても動かないので、キャッシュは送らずに作り直す
-- 実測では、プロジェクトの容量の大半はキャッシュだった（01_kaggle の 6.6G のうち `.venv` が約 3.9G、`data` は 139M）
+- Exclusions are passed to rsync as an **array**. In zsh, putting them in an unquoted variable does not split them, and the exclusions do not take effect (this happened with 03_carrier). The scripts are written in bash and pass them as `"${EXCLUDES[@]}"`
+- Extra exclusions per project go in `.handoffignore` (rsync's `--exclude-from`). Use it for large data that can be fetched again and the like
+- The Mac is arm64 and the devbox is x86_64. `.venv` and the like do not work when copied, so caches are not sent and are rebuilt
+- In measurements, most of a project's size was caches (of 01_kaggle's 6.6G, `.venv` was about 3.9G and `data` was 139M)
 
-### 秘密情報
+### Secrets
 
-- 送る。開発機のプロジェクトのフォルダは本人だけが読めるようにする（700）。転送は Tailscale 上の SSH
-- 送る前に、送る秘密情報を**ファイル名で**示す。名前で分かるもの（上の表）と、中身の走査で当たったものの両方。値は表示しない
-- 走査パターン: AWS のアクセスキー（`AKIA`・`ASIA`）、`aws_secret_access_key`、`tskey-`、`sk-ant-`、GitHub・Slack のトークン、`-----BEGIN .* PRIVATE KEY-----`
-- `.handoffallow`（1 行 1 パス、glob 可）に書いたファイルは、走査で当たっても一覧に出さない。テストのダミー鍵や、走査パターンの定義そのものに使う
-  - どの深さのフォルダにも置ける。パスはその `.handoffallow` を置いたフォルダからの相対で書き、そのフォルダより下のファイルにだけ効く。中身と一緒に動くフォルダ（例: スキルのフォルダ `handoff/`）は、自分の `.handoffallow` を持つ。コピー先でも同じ当たりが一覧から外れる
-  - 見る・足す・外すは `handoff allowlist show | add <file>... [--in <folder>] | remove <file>...`。`add` は、ファイルに近い上のフォルダの `.handoffallow` に書く（無ければプロジェクトの直下）。プロジェクトは作業中のフォルダから決め、持ち主でない側では変えない
-- 開発機のスナップショット（Lightsail の自動スナップショット）にも秘密情報が含まれる
-- プロジェクトの外の認証情報は、移すたびではなく `handoff creds` で一度だけ開発機にそろえる（利用者の判断で、Mac と同じものを写す方針）。対象は `HANDOFF_CRED_PATHS`（既定: `~/.aws` の config・credentials・sso/cache、`~/.runpod`、`~/.kaggle/kaggle.json`）と GitHub（Mac の `gh auth token` を開発機の `gh auth login --with-token` へ渡す）。写した後は本人だけが読めるようにし、中身は表示しない。あわせて terraform・aws・runpodctl を、Mac と同じ版で公式の配布元から `~/.local/bin` に入れる（チェックサムを照合）。`--check` で、開発機で実際に使えるかを OK / FAILED で示す
+- They are sent. The project folder on the devbox is made readable only by the user (700). The transfer is over SSH on Tailscale
+- Before sending, the secrets being sent are shown **by file name**: both those known by name (the table above) and those hit by the scan of file contents. Values are not shown
+- Scan patterns: AWS access keys (`AKIA`, `ASIA`), `aws_secret_access_key`, `tskey-`, `sk-ant-`, GitHub and Slack tokens, `-----BEGIN .* PRIVATE KEY-----`
+- Files written in `.handoffallow` (one path per line, globs allowed) are not listed even if the scan hits them. Use it for dummy keys in tests and for the definitions of the scan patterns themselves
+  - It can be placed in a folder at any depth. Paths are written relative to the folder that `.handoffallow` is in, and it applies only to files under that folder. A folder that moves together with its contents (e.g. the skill folder `handoff/`) has its own `.handoffallow`. The same hits stay off the list where it is copied to
+  - View, add and remove with `handoff allowlist show | add <file>... [--in <folder>] | remove <file>...`. `add` writes to the `.handoffallow` of the nearest folder above the file (directly under the project if there is none). The project is decided from the current working folder, and it is not changed on the side that is not the owner
+- The devbox's snapshots (Lightsail automatic snapshots) contain the secrets too
+- Credentials outside the project are set up on the devbox once with `handoff creds`, not on every move (by the user's decision, the policy is to copy the same ones as on the Mac). The targets are `HANDOFF_CRED_PATHS` (default: config, credentials and sso/cache in `~/.aws`, `~/.runpod`, `~/.kaggle/kaggle.json`) and GitHub (the Mac's `gh auth token` is passed to `gh auth login --with-token` on the devbox). After copying, they are made readable only by the user, and their contents are not shown. Along with this, terraform, aws and runpodctl are installed into `~/.local/bin` from the official distribution sources, at the same versions as on the Mac (checksums are verified). `--check` shows as OK / FAILED whether they can actually be used on the devbox
 
-### 削除と退避
+### Deletions and backups
 
-- 削除も反映する（`--delete`）。作業データまで往復させるため、反映しないと消したファイルが往復のたびに戻ってくる
-- 消す・上書きするファイルは、受け側の `~/.local/state/workbench/handoff/trash/<project>-<時刻>/` に退避する（`--backup-dir`）
-- 除外したもの（キャッシュ、`.handoffignore`）は受け側で消さない
+- Deletions are applied too (`--delete`). Since working data also goes back and forth, without this a deleted file would come back on every round trip
+- Files being removed or overwritten are backed up to `~/.local/state/workbench/handoff/trash/<project>-<time>/` on the receiving side (`--backup-dir`)
+- Excluded things (caches, `.handoffignore`) are not removed on the receiving side
 
-### 衝突の検出
+### Detecting conflicts
 
-- push のとき、Mac 側で送ったファイルの一覧（パス・大きさ・更新時刻）を記録する。pull の前に、Mac の今の一覧と比べる。rsync は更新時刻を保つので、変えていなければ一致する
-- 作業データを含めても速いように、ハッシュは取らない（以前の版の SHA-256 の記録が残っていれば、それと比べる）
+- At push time, the list of files sent (path, size, modification time) is recorded on the Mac side. Before a pull, it is compared with the Mac's current list. rsync preserves modification times, so they match if nothing was changed
+- So that it stays fast even with working data included, no hashes are taken (if a SHA-256 record from an earlier version remains, the comparison is made against that)
 
-### 大きな転送
+### Large transfers
 
-- 合計が `HANDOFF_LARGE_BYTES`（既定 1GB）を超えるときは、`--large` を付けないと送らない。2 回目以降は rsync が差分だけを送るので速い
+- When the total is over `HANDOFF_LARGE_BYTES` (default 1GB), nothing is sent unless `--large` is given. From the second time on, rsync sends only the differences, so it is fast
 
-### キャッシュの作り直し（準備）
+### Rebuilding the caches (prepare)
 
-- 再開したら、同じ tmux の別ウィンドウ（`prepare`）で `handoff _prepare <dir>` を動かす。エージェントの再開は待たせない
-- プロジェクトの中（深さ 3 まで）のロックファイルを探し、前回と中身が変わっていれば作り直す
+- After resuming, `handoff _prepare <dir>` is run in another window (`prepare`) of the same tmux. The agent's resume is not kept waiting
+- Lock files inside the project (up to depth 3) are looked for, and the caches are rebuilt if the contents changed since last time
   - `uv.lock` → `uv sync --frozen`
   - `package-lock.json` → `npm ci`
   - `pnpm-lock.yaml` → `pnpm install --frozen-lockfile`
   - `yarn.lock` → `yarn install --frozen-lockfile`
-- 前回のロックファイルのハッシュは `~/.local/state/workbench/handoff/prepared/` に残す。コマンドが無い・失敗した場合はログに残して続ける
-- ログは `~/.local/state/workbench/handoff/prepare/<project>.log`。最後の行が `prepare: done` になれば終わり。引き継ぎメッセージでこの場所を伝える
-- `terraform init` はクラウドの認証情報が要るので行わない
+- The hashes of the previous lock files are kept in `~/.local/state/workbench/handoff/prepared/`. If a command is missing or fails, it is logged and the run goes on
+- The log is `~/.local/state/workbench/handoff/prepare/<project>.log`. It is finished when the last line is `prepare: done`. The handover message gives this location
+- `terraform init` is not run, because it needs cloud credentials
 
-## 7. 作らないもの（アプリ方式）
+## 7. What is not built (app way)
 
-公式の compact に任せ、次は作らない。
+It is left to the official compact, and the following are not built.
 
-- 自前の要約
-- セッション自身が書く引き継ぎメモ
-- 直近のやり取りの選択（どこまでを渡すかは compact の区切りで決まる）
-- compact の後に公式が戻すもの（読んでいたファイルなど）の作り直し。区切りの後ろの `attachment` をそのまま渡すだけにする
+- Our own summary
+- A handover note written by the session itself
+- Selection of the recent exchanges (how far back to pass is decided by the compact boundary)
+- Rebuilding what the official compact restores after compacting (such as files that were being read). The `attachment` records after the boundary are just passed as they are
 
-## 8. 受け取り箱（アプリ方式）
+## 8. Inbox (app way)
 
-開発機の `~/.local/state/workbench/handoff/inbox/<key>/` に置く（700）。`<key>` はマニフェストと同じ（`/` を `%2F`）。
+Placed in `~/.local/state/workbench/handoff/inbox/<key>/` on the devbox (700). `<key>` is the same as for the manifest (`/` replaced by `%2F`).
 
 ```
 inbox/<key>/
-  ├── transcript.jsonl   # compact をかけた写しの会話記録（全文。検索用も兼ねる）
+  ├── transcript.jsonl   # the transcript of the copy with compact run on it (full text; also used for searching)
   └── meta.json          # project, subdir, source_session_id, source_session_name, from, created_at, consumed_at, consumed_by
 ```
 
-- 1 プロジェクトにつき 1 つ。新しい push は前のものを上書きする
-- 使用済みのものを消す時期は未定（11 章）
+- One per project. A new push overwrites the previous one
+- When to delete consumed ones is not decided (section 11)
 
-## 9. 会話記録とパスの違い
+## 9. Transcripts and the difference in paths
 
-Mac の `~/project/<X>` と開発機の `/data/work/<X>` は、パスが違う。
+`~/project/<X>` on the Mac and `/data/work/<X>` on the devbox are different paths.
 
-- 開発機には、Mac のプロジェクトの場所と同じパス（`/Users/<you>/project`）から `/data/work` へのシンボリックリンクを作る。`.env` に書かれた絶対パスや、git ワークツリーの `.git` ファイルにある Mac のパスが、開発機でもそのまま通る。新しく作る開発機では初回起動の処理が作り（Terraform の `mac_project_root`）、今ある開発機には `handoff install-remote` が作る（`sudo` が要る）
-- 作業場所は従来どおり `/data/work/X` を使う
+- On the devbox, a symbolic link is made from the same path as the Mac's project location (`/Users/<you>/project`) to `/data/work`. Absolute paths written in `.env`, and the Mac paths in the `.git` files of git worktrees, then work as they are on the devbox too. On a newly built devbox the first-boot processing makes it (Terraform's `mac_project_root`); on an existing devbox `handoff install-remote` makes it (needs `sudo`)
+- The working location is `/data/work/X`, as before
 
-- Claude Code は cwd の英数字以外を 1 文字ずつ `-` に置き換えたディレクトリに記録を置く（日本語も 1 文字が `-` 1 つ。例: `99_temp/テスト用` → `-99-temp-----`）。tmux 方式のアダプタは、移した先の cwd からこの名前を作り、記録を置く
-- 記録の中身（過去のツール呼び出しにある絶対パス）は**書き換えない**
-- その代わり、パスの読み替えを伝える。tmux 方式は再開直後に引き継ぎメッセージを `tmux send-keys -l` で送り、アプリ方式は SessionStart フックが先頭に付ける説明で伝える
+- Claude Code stores records in a directory named by replacing each non-alphanumeric character of the cwd with one `-` (one Japanese character also becomes one `-`; e.g. `99_temp/テスト用` → `-99-temp-----`). The tmux-way adapter builds this name from the cwd on the other side and places the record there
+- The contents of the record (absolute paths in past tool calls) are **not rewritten**
+- Instead, the session is told how to read the paths. The tmux way sends the handover message with `tmux send-keys -l` right after resuming, and the app way tells it in the explanation the SessionStart hook puts at the top
 
-## 10. 持ち主の記録（マニフェスト）
+## 10. The owner record (manifest)
 
-両側の `~/.local/state/workbench/handoff/<key>.json` に置く。
+Placed in `~/.local/state/workbench/handoff/<key>.json` on both sides.
 
 ```json
 {
@@ -369,91 +369,91 @@ Mac の `~/project/<X>` と開発機の `/data/work/<X>` は、パスが違う�
 }
 ```
 
-- アプリ方式では `tmux` は空。開発機側の `session_id` は、SessionStart フックが新しいセッションの ID に書き換える
-- 送ったファイルの一覧（大きさ・更新時刻・パス）は `<key>.files` に置き、pull の衝突検出に使う（以前の版の `<key>.files.sha256` があれば、それと比べる）
-- push / pull はまず両側のマニフェストを読む。食い違っていれば中断する。直すには `handoff status --repair` で、利用者が明示的に持ち主を決める
+- With the app way, `tmux` is empty. The `session_id` on the devbox side is rewritten by the SessionStart hook to the new session's ID
+- The list of files sent (size, modification time, path) is placed in `<key>.files` and used to detect conflicts on pull (if `<key>.files.sha256` from an earlier version exists, the comparison is made against that)
+- push / pull first read the manifests on both sides. If they disagree, they abort. To fix it, the user explicitly decides the owner with `handoff status --repair`
 
-## 11. 制約と未確定事項
+## 11. Constraints and open items
 
-確認済みの制約:
+Confirmed constraints:
 
-- **フォルダ信頼の確認**: スクリプトもエージェントも答えず、信頼の記録を書き込むこともしない。確認済みの事実:
-  - 確認が出るのは git リポジトリ（とその中のサブフォルダ）だけ。git でないフォルダは親の信頼（開発機は `/data/work`、Mac は `~`）が効く
-  - 信頼はリポジトリの最上位のパスに記録され、一度答えれば 2 回目以降・別のサブフォルダ・同じパスで作り直した後・`/Users/...` のリンク経由でも出ない
-  - 確認が出ると引き継ぎメッセージが届かない。そこで、移す前に `handoff trust <folder>...` で両側の確認を済ませておく。利用者の端末で、開発機（と必要なら Mac）のそのフォルダの Claude を開き、利用者が答える。開発機にまだフォルダが無ければ、一時的に git リポジトリを作って答えてもらい、後で消す（記録はパスに残る）。`--check` で状態だけを見る
-  - push は、開発機が未信頼の git プロジェクトなら、要約で `handoff trust` を促す
-- **Tailscale SSH の確認**: アプリの SSH 接続のたびに、ブラウザでの確認を求められた（検証中に 2 回）。対策（SSH の ControlMaster や、Tailscale の確認間隔の設定）は未定
-- **`/compact` の送り方**: 他のセッションから SendMessage で送った `/compact` はただの文字として届き、実行されない。そのため、元のセッションに compact をかけず、Mac の CLI で写しに compact をかける
-- **Mac の CLI のログイン**: Mac の `claude` コマンドは、デスクトップアプリとは別にログインが要る。アプリ方式の compact も Mac の CLI で実行するので、切れていると失敗する（`claude auth login` は利用者が行う）
-- **Claude Code の版の違い**: Mac と開発機で CLI の版が違うと、会話記録の形式の違いで失敗する可能性がある。両側をなるべく同じ版にそろえる
-- **Mac のスリープ**: 依頼は Mac が起きるまで処理されない。依頼を置いたセッションは「Mac が起きたら移ります」と伝える
-- **デスクトップアプリ**: tmux 方式で再開したセッションは、デスクトップアプリの一覧に出ない。スマホのアプリや claude.ai/code（Remote Control）から開く。Mac から見るなら `ssh -t <host> tmux attach -t <tmux>`。完了時の出力でこれを伝える
+- **Folder trust confirmation**: neither the scripts nor the agent answer it, and they do not write the trust record either. Confirmed facts:
+  - The confirmation appears only for git repositories (and subfolders inside them). For a folder that is not a git repository, the parent's trust applies (`/data/work` on the devbox, `~` on the Mac)
+  - Trust is recorded against the path of the repository's top level. Once answered, it does not appear the second time or later, in another subfolder, after the repository is recreated at the same path, or through the `/Users/...` link
+  - When the confirmation appears, the handover message does not arrive. So before moving, get the confirmation done on both sides with `handoff trust <folder>...`. In the user's terminal it opens Claude in that folder on the devbox (and on the Mac if needed), and the user answers. If the folder does not exist on the devbox yet, a git repository is made temporarily for the user to answer, and deleted afterwards (the record stays with the path). `--check` only looks at the state
+  - When the devbox has not trusted a git project, push prompts for `handoff trust` in the summary
+- **Tailscale SSH check**: on every SSH connection from the app, a check in the browser was requested (twice during testing). The countermeasure (SSH ControlMaster, or Tailscale's check interval setting) is not decided
+- **How `/compact` is sent**: a `/compact` sent from another session with SendMessage arrives as plain text and is not executed. So compact is not run on the original session; it is run on a copy with the Mac's CLI
+- **Login of the Mac's CLI**: the `claude` command on the Mac needs its own login, separate from the desktop app. The app way's compact also runs in the Mac's CLI, so it fails if the login has expired (`claude auth login` is done by the user)
+- **Different Claude Code versions**: if the CLI versions on the Mac and the devbox differ, it may fail because of differences in the transcript format. Keep both sides on the same version as far as possible
+- **Mac asleep**: a request is not processed until the Mac wakes. The session that placed the request tells the user "it will move when the Mac wakes"
+- **Desktop app**: a session resumed the tmux way does not show in the desktop app's list. Open it from the phone app or claude.ai/code (Remote Control). To watch it from the Mac, use `ssh -t <host> tmux attach -t <tmux>`. The output on completion says this
 
-未確認:
+Not confirmed:
 
-- **Mac のスリープ中**: SSH 接続のセッションが、Mac のスリープ中も開発機で動き続けるか
-- **開発機 → Mac をアプリで行う流れ**: 開発機の SSH セッションからアプリのセッション開始ツールを使えるかも分かっていない。分かるまでは、戻しは tmux 方式の pull で行う
-- **compact の費用**: 試験で表示された費用は約 0.002 ドルだったが、compact の処理分が含まれていない可能性がある
-- **additionalContext の長さの上限**: 28KB は通った。上限を超えたときの動きは未確認
-- **受け取り箱の後片付け**: 使用済みの受け取り箱をいつ消すか
-- **操作用セッションとウォッチャーの常駐**: launchd を使う予定
-- **開発機の再起動後の自動再開**（tmux 方式）: 別途決める
+- **While the Mac is asleep**: whether a session on an SSH connection keeps running on the devbox while the Mac is asleep
+- **The flow for devbox → Mac in the app**: it is not even known whether the app's start-session tool can be used from an SSH session on the devbox. Until it is known, moving back is done with a tmux-way pull
+- **Cost of compact**: the cost shown in the trial was about 0.002 dollars, but it may not include the compact processing itself
+- **Upper limit on the length of additionalContext**: 28KB went through. The behaviour when the limit is exceeded is not confirmed
+- **Cleaning up the inbox**: when to delete consumed inboxes
+- **Keeping the control session and the watcher running**: launchd is planned
+- **Automatic resume after the devbox restarts** (tmux way): to be decided separately
 
-## 12. 段階的な実装
+## 12. Implementation in stages
 
-1. **P1**（実装済み。tmux 方式）
-   - Claude アダプタ
-   - push / pull / status（除外リスト、秘密情報の走査、dry-run、衝突の検出、マニフェスト）
-   - 自分自身の移動（`--self`、`request pull`、Mac のウォッチャー）
-   - ガードのフック
-   - `/handoff` スキルと、開発機への配布
-   - 操作用セッション（`handoff control start`）
-   - 実機で確認したこと: Mac → 開発機の push と再開（会話の続きを覚えていること、引き継ぎメッセージ）、開発機のセッション自身による `request pull --self`、ウォッチャーによる pull、開発機側のガード
-   - 未確認: Mac での再開（Mac の CLI のログイン切れのため）、操作用セッション
-2. **コードベースの同期**（実装済み）
-   - 秘密情報と作業データも送り、キャッシュだけを除く（6 章）
-   - 削除の反映と退避、大きさ・更新時刻による衝突の検出、`--large`
-   - キャッシュの作り直し（`_prepare`）
-   - 開発機の `/Users/<you>/project` → `/data/work` のシンボリックリンク
-   - 実機で確認したこと（「どちらでも、いつでも引き継いで続けられる」を阻む仮説の検証）
-     - 否定できた: 構築途中の Terraform を開発機で続けて apply でき、Mac に戻した後の plan も変更なし。信頼の確認は `handoff trust` で事前に済ませれば出ない。移した後のスマホの接続先は移した先になる（元の Remote Control は自動で切れる）。作業の途中で自分自身を移し、移した先で続けられる。開発機の依頼をウォッチャーが拾って Mac で続けられる。スキル・aws-mcp・claude.ai のコネクタ・CLI は開発機にもそろう
-     - 一部成り立つ: Mac に戻した後、デスクトップアプリのセッションは開発機での会話を覚えていない（アプリが移す前の状態を持ち続け、同じ記録に別の流れとして書き足す）。戻した後は Mac の tmux の CLI（Remote Control）で続ける
-     - 保留: RunPod の監視の引き継ぎ（RunPod の API キーが無効なため）
-     - 承認や設定は最初にまとめる: `handoff setup` が、開発機の準備・認証情報と道具・許可ルール（`handoff push / pull / request / status` を auto モードでも行えるようにする）・ルールの下の git リポジトリの信頼を確かめ、足りないものを一覧で示し、一度の承認で自動でできるものを済ませ、信頼の確認は続けて本人が答える。以後の push / pull は確認だけを行い、信頼が足りなければ移す前に止まって setup を案内する（移す途中で止まらない）。`--check` は確かめるだけ。Tailscale の追加確認と鍵の発行は、setup の外で本人が行う
-     - 利用者の操作が要った箇所（setup で最初にまとめた）: Tailscale SSH の追加確認（期限が切れるたびに再発。ACL を check から accept にすれば無くせる）、初回のフォルダ信頼、認証情報の方針の決定、ツールの更新の拒否、無効な API キー
-     - 許可ルールでは無くせないもの: 別セッションからの「移して」という依頼は、受けたエージェント自身が本人の確認を求めて断る（安全確認より前の、エージェントの判断）。移す指示は、本人がそのセッションに直接出す（スマホ・アプリから）。本人の指示による移動は、許可ルールの有無にかかわらず通る
-     - 設定ファイルは一元管理されていない: `~/.claude/settings.json` と `~/.claude.json` は Mac と開発機で別々のファイル。許可ルールと信頼の記録は両方に要る
-3. **アプリ方式**（実装済み）
-   - `handoff push --via app`（写しへの compact、会話記録の走査、受け取り箱への送付）
-   - `handoff session-start` と、`install-remote` での SessionStart フックの登録
-   - `/handoff` スキル: アプリのセッションから頼まれたときの流れ（dry-run → push → SSH の新しいセッションを開く → 元のセッションのアーカイブを促す）。ただし初版のスキルは `--via app` を付けず、既定の tmux 方式でデスクトップアプリのセッションを移していた（次の段階で直した）
-4. **方式の自動選択と単位の修正**（実装済み）
-   - `--via auto` を既定にし、移すセッションの出どころで app と tmux を選ぶ（4 章「方式の選び方」）。スキルはアプリ方式の流れ（dry-run → push → `open-session:` の host と cwd で新しいセッションを開く → 報告とアーカイブの依頼）に書き直した
-   - 移したセッションの見分け方と開き方（issue #4）: 新しいセッションの名前（`session-title:`、「(devbox)」付き）と Remote Control、元のセッションの名前（「(moved to devbox)」付き）、完了時の開ける場所の案内（アプリ方式・tmux 方式とも）
-   - 会話記録をセッション ID で探す。git でない親フォルダで開いたセッションの `push --self` が `transcript not found` で止まっていたのを直した
-   - 単位をセッションを開いたフォルダで決め、下のリポジトリで作業していればそれを移し、リポジトリを持つ git でないフォルダごとは移さない（4 章「移す単位」）
-   - compact と写しの片付けは、セッションを開いたフォルダで行う（`claude --resume` はそのフォルダでないと会話記録を見つけない）
-5. **P2**: 開発機 → Mac のアプリ方式、launchd による常駐化、Tailscale SSH の確認の削減、受け取り箱の後片付け
-6. **P3**: Codex アダプタ、開発機の再起動後の自動再開（必要なら）
+1. **P1** (implemented; tmux way)
+   - Claude adapter
+   - push / pull / status (exclusion list, secret scan, dry-run, conflict detection, manifest)
+   - Moving itself (`--self`, `request pull`, the watcher on the Mac)
+   - The guard hook
+   - The `/handoff` skill, and its distribution to the devbox
+   - The control session (`handoff control start`)
+   - Confirmed on the real machines: push Mac → devbox and resume (it remembers the conversation so far; the handover message), `request pull --self` by the devbox session itself, pull by the watcher, the guard on the devbox side
+   - Not confirmed: resume on the Mac (because the Mac CLI's login had expired), the control session
+2. **Syncing the codebase** (implemented)
+   - Secrets and working data are sent too, and only caches are excluded (section 6)
+   - Applying deletions with backups, conflict detection by size and modification time, `--large`
+   - Rebuilding the caches (`_prepare`)
+   - The symbolic link `/Users/<you>/project` → `/data/work` on the devbox
+   - Confirmed on the real machines (testing the hypotheses that would prevent "hand over and continue on either side, at any time")
+     - Disproved: a Terraform build in progress could be continued and applied on the devbox, and the plan after moving back to the Mac showed no changes. The trust confirmation does not appear if it is done beforehand with `handoff trust`. After a move, the phone connects to the destination (the original Remote Control is cut automatically). A session can move itself in the middle of work and continue on the other side. The watcher picks up a request from the devbox and the work continues on the Mac. Skills, aws-mcp, the claude.ai connectors and the CLIs are all available on the devbox too
+     - Partly holds: after moving back to the Mac, the desktop app session does not remember the conversation on the devbox (the app keeps the state from before the move and appends to the same record as a separate branch). After moving back, continue in the CLI in tmux on the Mac (Remote Control)
+     - On hold: handing over RunPod monitoring (because the RunPod API key is invalid)
+     - Approvals and settings are gathered at the start: `handoff setup` checks the devbox's preparation, the credentials and tools, the permission rules (so that `handoff push / pull / request / status` can run in auto mode too) and the trust of the git repositories under the root, shows what is missing as a list, does what can be automated after a single approval, and then the user answers the trust confirmations in turn. After that, push / pull only check, and if trust is missing they stop before moving and point to setup (they do not stop partway through a move). `--check` only checks. The additional Tailscale check and issuing keys are done by the user outside setup
+     - Places that needed the user to act (gathered at the start in setup): the additional Tailscale SSH check (recurs every time it expires; it can be removed by changing the ACL from check to accept), the first folder trust, deciding the credentials policy, declining a tool update, an invalid API key
+     - What the permission rules cannot remove: a "move it" request from another session is declined by the receiving agent itself, which asks for the user's confirmation (the agent's judgment, before any safety check). The instruction to move is given by the user directly to that session (from the phone or the app). A move on the user's instruction goes through whether or not the permission rules are there
+     - The settings files are not managed in one place: `~/.claude/settings.json` and `~/.claude.json` are separate files on the Mac and the devbox. The permission rules and the trust records are needed on both
+3. **App way** (implemented)
+   - `handoff push --via app` (compact on the copy, scanning the transcript, sending to the inbox)
+   - `handoff session-start`, and registering the SessionStart hook in `install-remote`
+   - The `/handoff` skill: the flow when asked from an app session (dry-run → push → open a new SSH session → ask the user to archive the original session). However, the first version of the skill did not add `--via app` and moved desktop app sessions the default tmux way (fixed in the next stage)
+4. **Automatic choice of the way and fixing the unit** (implemented)
+   - `--via auto` is the default, and app or tmux is picked by where the session being moved comes from (section 4, "How the way is picked"). The skill was rewritten to the app-way flow (dry-run → push → open a new session with the host and cwd from `open-session:` → report and ask for archiving)
+   - How to tell moved sessions apart and how to open them (issue #4): the new session's name (`session-title:`, with "(devbox)") and Remote Control, the original session's name (with "(moved to devbox)"), and the guidance on completion about where it can be opened (for both the app way and the tmux way)
+   - The transcript is found by session ID. Fixed `push --self` stopping with `transcript not found` for a session opened in a parent folder that is not a git repository
+   - The unit is decided by the folder the session was opened in; if the work was in a repository under it, that is moved, and a folder that is not a git repository but holds repositories is not moved whole (section 4, "The unit to move")
+   - Compact and cleaning up the copy are done in the folder the session was opened in (`claude --resume` does not find the transcript unless it is in that folder)
+5. **P2**: the app way for devbox → Mac, keeping things running with launchd, reducing the Tailscale SSH checks, cleaning up the inbox
+6. **P3**: Codex adapter, automatic resume after the devbox restarts (if needed)
 
-## 13. テスト
+## 13. Tests
 
-- `--dry-run` で、何をどこへ送るかを転送前に必ず確認できるようにする
-- bats でテストする。リモートをローカルの一時ディレクトリに見立て、次を確かめる
-  - 秘密情報と作業データは送り、キャッシュと SSH の秘密鍵は送らないこと
-  - 送る秘密情報がファイル名だけで示され、値が出ないこと
-  - 削除が反映され、消したファイルが退避されること
-  - 大きな転送は `--large` が要ること
-  - ロックファイルが変わったときだけ作り直すこと
-  - 衝突を検出して中断すること
-  - cwd の変換が正しいこと（`_` を含むパスなど）
-  - アプリ方式: 写しへの compact、会話記録の走査、受け取り箱への送付、SessionStart フックで一度だけ読み込ませること
-  - 依頼ファイルの受け渡しと、結果の書き戻し
-  - ガードが持ち主でない側の書き込みを止め、`handoff` 自身は通すこと
-  - アプリ方式: 元の会話記録が変わらないこと、写しの会話記録に秘密情報があれば止まること、`session-start` が最後の区切りより後ろだけを返すこと、環境の attachment を除くこと、`startup` 以外と二度目では何もしないこと、区切りが無いときの 1 行、開発機の新しいセッションを pull で持ち帰れること、フックの登録が開発機だけで 1 つだけになること
-  - 方式の選択: デスクトップアプリのセッションはアプリ方式、CLI のセッションと、アプリの外から移すアプリのセッションは tmux 方式、`--via` の明示が勝つこと、不正な `--via` を断ること
-  - 親フォルダで開いたセッション: 会話記録を見つけ、作業していたリポジトリだけを移すこと。親フォルダにいるままなら止まり、フォルダを明示すれば移すこと
-  - `claude -p` での compact は、テストでは偽の `claude` コマンドに置き換える
-- macOS の bash 3.2 では、bats のテストの途中にある `[[ ]]` が失敗してもテストは失敗しない。単独の `[[ ]]` の行には `|| false` を付ける
-- shellcheck を通す
-- 実機での通しの確認: 使い捨てのフォルダで、A（アプリ方式）と B〜D（tmux 方式）を実行する
+- With `--dry-run`, what is sent where can always be checked before the transfer
+- Tested with bats. A local temporary directory stands in for the remote, and the following are checked
+  - Secrets and working data are sent, and caches and SSH private keys are not
+  - The secrets being sent are shown by file name only, and no values appear
+  - Deletions are applied, and the deleted files are backed up
+  - A large transfer needs `--large`
+  - Caches are rebuilt only when a lock file changed
+  - Conflicts are detected and the run aborts
+  - The conversion of the cwd is correct (paths containing `_` and so on)
+  - App way: compact on the copy, scanning the transcript, sending to the inbox, and the SessionStart hook loading it only once
+  - Passing the request file and writing the result back
+  - The guard blocks writes on the side that is not the owner and lets `handoff` itself through
+  - App way: the original transcript does not change, it stops if the copy's transcript has secrets, `session-start` returns only what follows the last boundary, the environment attachments are left out, it does nothing for anything other than `startup` and on the second time, the one line when there is no boundary, the new session on the devbox can be brought back with pull, and the hook is registered only on the devbox and only once
+  - Choice of the way: a desktop app session goes the app way; a CLI session, and an app session moved from outside the app, go the tmux way; an explicit `--via` wins; an invalid `--via` is rejected
+  - A session opened in a parent folder: the transcript is found and only the repository that was worked in is moved. If it stayed in the parent folder it stops, and it moves if the folder is given explicitly
+  - In the tests, compact with `claude -p` is replaced with a fake `claude` command
+- In bash 3.2 on macOS, a `[[ ]]` in the middle of a bats test does not fail the test even if it fails. Add `|| false` to lines that are a `[[ ]]` on its own
+- Pass shellcheck
+- End-to-end check on the real machines: run A (app way) and B to D (tmux way) in a throwaway folder

@@ -3,138 +3,140 @@ name: skill-transfer
 description: Move skills between the skills hub (~/project/98_skills) and each repo's .claude/skills (any worktree or branch) — export (distribute) hub changes to repos with `uv run src/hub.py export`, check differences with `diff`, and import skills that were edited or created inside a repo back into the hub, keeping each skill's shared/own classification. Use when the user says "スキルを配布して", "スキルをリポジトリに配って", "スキルを取り込んで", "リポジトリで直したスキルをハブに戻して", "ハブと同期", "sync skills", after editing a skill in the hub, or after a skill under some repo's .claude/skills was edited or created directly. Does NOT change whether a skill is shared across repos or repo-specific, does not merge variants, and does not rewrite skill contents for portability — hand those to the skill-share skill.
 ---
 
-# skill-transfer: ハブとリポジトリの間の配布（export）と取り込み（import）
+# skill-transfer: distribution (export) and import between the hub and repositories
 
-ハブ `~/project/98_skills` がスキルの正本で、各リポジトリの `.claude/skills` はそのコピー。
-このスキルは「どちらが新しいか」を判定して運ぶだけで、スキルの中身や分類については判断しない。
+The hub `~/project/98_skills` is the source of truth for skills, and each repository's `.claude/skills` is a copy of it.
+This skill only determines "which side is newer" and carries skills across; it makes no judgment about a skill's contents or classification.
 
-| やること | やらないこと（skill-share に渡す） |
+The user reads and writes Japanese: write questions and reports for the user in Japanese.
+
+| What it does | What it does not do (hand to skill-share) |
 |---|---|
-| ハブの変更をリポジトリへ配布 | shared ⇄ own の分類変更（共通化・別名への分割）、配布の停止 |
-| リポジトリでの変更・新規スキルを、今の分類のままハブへ取り込み | 改変版どうしの統合 |
-| 衝突（both / unknown）を見せてユーザーに選ばせる | 絶対パスなど移植性の問題の修正、重複（`check-duplicates`）の解消 |
+| Distribute hub changes to repositories | Changing the shared ⇄ own classification (sharing, splitting into a separate name), stopping distribution |
+| Import changes and new skills made in a repository into the hub, keeping the current classification | Merging variants with each other |
+| Show conflicts (both / unknown) and have the user choose | Fixing portability problems such as absolute paths, resolving duplicates (`check-duplicates`) |
 
-## 構成（前提知識）
+## Layout (background knowledge)
 
-| ハブ | 配布先 | 方式 | 対象 |
+| Hub | Destination | Method | What is covered |
 |---|---|---|---|
-| `skills/global/<name>` | `~/.claude/skills/<name>` | シンボリックリンク | 全部 |
-| `skills/shared/<name>` | `<repo>/.claude/skills/<name>` | コピー | `repos.json` の `shared` に書いたもの |
-| `skills/repos/<repo>/<name>` | `<repo>/.claude/skills/<name>` | コピー | `repos.json` の `own` に書いたもの |
+| `skills/global/<name>` | `~/.claude/skills/<name>` | Symlink | Everything |
+| `skills/shared/<name>` | `<repo>/.claude/skills/<name>` | Copy | Those listed under `shared` in `repos.json` |
+| `skills/repos/<repo>/<name>` | `<repo>/.claude/skills/<name>` | Copy | Those listed under `own` in `repos.json` |
 
-- 設定は `skills/repos.json`。`path` はファイルの場所（`skills/`）からではなく、ハブのルートからの相対パス（`~` は使えない）。
-- 各リポジトリの `.claude/skills/.hub-manifest` に前回配布時の各スキルのハッシュがあり、ハブ・リポジトリ・ハッシュの 3 者比較で状態を決める。
-- `src/transfer.py` は `repos.json` から外したスキルを配布先から消さない。
-- `~/.claude/skills/synced` と `learned` は Claude アプリの管理なので触らない。
+- The configuration is `skills/repos.json`. `path` is relative to the hub root, not to the file's location (`skills/`) (`~` cannot be used).
+- Each repository's `.claude/skills/.hub-manifest` holds the hash of each skill at the last distribution, and the state is decided by a three-way comparison of hub, repository and hash.
+- `src/transfer.py` does not delete from the destination a skill that was removed from `repos.json`.
+- `~/.claude/skills/synced` and `learned` are managed by the Claude app, so do not touch them.
 
-## 手順
+## Steps
 
-### 1. 状態を見る
+### 1. Look at the state
 
 ```bash
 cd ~/project/98_skills
-uv run src/hub.py diff          # 1 リポジトリだけなら --repo <repo>
+uv run src/hub.py diff          # for one repository only, --repo <repo>
 uv run src/hub.py check-paths
 ```
 
-`diff` は差のあるスキルだけを表示する（表示されないスキルは `same`）。
+`diff` lists only the skills that differ (a skill that is not listed is `same`).
 
-`uv run src/hub.py check-paths` と `uv run src/hub.py check-duplicates` のどちらかが exit 1 なら配布しない（`export` も配布の前に自分で 2 つを実行し、失敗したら配布しない）。終了コードは出力の最後の行ではなく、コマンドの終了コードそのもので確かめる。
-- `repos` / `symlink` / `link` の行: 指摘どおり直す（`repos.json`、切れたリンクなど）。直し方が分類の変更になるなら skill-share に渡す。
-- `abs` の行（配布するスキルに絶対パスがある）: skill-share の `references/portability.md` に沿って直す必要がある。ユーザーに伝えて skill-share に渡す。
-- `check-duplicates` の行（同名の別内容、層をまたいだ同名など）: 統合するか別の名前に分ける必要がある。skill-share に渡す。
-- 例外（許可リスト）は無い。違反が残っている間は配布しない。
+If either `uv run src/hub.py check-paths` or `uv run src/hub.py check-duplicates` exits 1, do not distribute (`export` also runs both itself before distributing and distributes nothing if one fails). Confirm the exit code from the command's exit code itself, not from the last line of output.
+- `repos` / `symlink` / `link` lines: fix as reported (`repos.json`, broken links, etc.). If the fix would change the classification, hand it to skill-share.
+- `abs` lines (a distributed skill has an absolute path): it must be fixed following skill-share's `references/portability.md`. Tell the user and hand it to skill-share.
+- `check-duplicates` lines (same name with different content, same name across layers, etc.): it must be merged or split into a separate name. Hand it to skill-share.
+- There are no exceptions (no allowlist). Do not distribute while violations remain.
 
-exit 2 はチェック自体の失敗（jq が無い、一時ディレクトリを作れないなど）。原因を直して再実行する。
+Exit 2 means the check itself failed (jq is missing, a temporary directory could not be created, etc.). Fix the cause and rerun.
 
-### 2. 状態ごとに処理する
+### 2. Handle each state
 
-| 状態 | 意味 | 処理 |
+| State | Meaning | Handling |
 |---|---|---|
-| `new` | リポジトリにまだ無い | 配布する |
-| `hub` | ハブだけ変わった | 配布する |
-| `repo` | リポジトリだけ変わった | 取り込む |
-| `both` | 両方変わった | ハブ版とリポジトリ版の `diff -r` を見せ、どちらを残すかユーザーに選んでもらう。勝手にマージしない |
-| `unknown` | 差分があり記録が無い | `both` と同じ |
-| `unmanaged` | リポジトリにだけある | 下の「unmanaged」を見る |
+| `new` | Not in the repository yet | Distribute |
+| `hub` | Only the hub changed | Distribute |
+| `repo` | Only the repository changed | Import |
+| `both` | Both changed | Show the `diff -r` of the hub version and the repository version and have the user choose which to keep. Do not merge on your own |
+| `unknown` | There is a difference and no record | Same as `both` |
+| `unmanaged` | Exists only in the repository | See "unmanaged" below |
 
-**取り込み**は今の分類を保つ（`--to` を省く）。名前を省いた一括取り込み（`import <repo>`）は `unmanaged` も全部 own として取り込むので、`unmanaged` があるときは使わず、スキル名を指定する。
+**Import** keeps the current classification (omit `--to`). Bulk import with the name omitted (`import <repo>`) also imports every `unmanaged` skill as own, so when there are `unmanaged` skills, do not use it; specify the skill name.
 
 ```bash
-uv run src/hub.py import <repo> <name>     # shared のスキルは skills/shared/ へ、own のスキルは skills/repos/<repo>/ へ
+uv run src/hub.py import <repo> <name>     # a shared skill goes to skills/shared/, an own skill to skills/repos/<repo>/
 ```
 
-取り込み元は、省くと登録した場所の作業ツリー。worktree やブランチで開発したスキルは、次のどれかで取り込む:
+When omitted, the import source is the working tree at the registered location. Import a skill developed in a worktree or on a branch with one of the following:
 
-| 場所 | オプション |
+| Location | Option |
 |---|---|
-| 今いる worktree・作業ツリー | `--here`（`uv run --project ~/project/98_skills ~/project/98_skills/src/hub.py import <repo> <name> --here`） |
-| ほかの作業ツリー | `--path <作業ツリー>`（pre-commit やフックの知らせにはこの形で出る） |
-| マージ済みのブランチ、checkout していないブランチ | `--ref <branch>`（コミットされた中身を読む。git が無視するファイルは入らない） |
+| The worktree / working tree you are in | `--here` (`uv run --project ~/project/98_skills ~/project/98_skills/src/hub.py import <repo> <name> --here`) |
+| Another working tree | `--path <worktree>` (the notices from pre-commit and the hooks show it in this form) |
+| A merged branch, or a branch that is not checked out | `--ref <branch>` (reads the committed content. Files that git ignores are not included) |
 
-取り込んだら 98_skills でコミットしてから `uv run src/hub.py export --repo <repo>` で配る（未コミットのスキルは配らない）。書くのは既定のブランチを checkout している作業ツリーだけで、ほかのブランチ（作業中）は飛ばす。ほかのブランチに届けるのは、ユーザーに確かめてから `--path <作業ツリー>` で行う。
+After importing, commit in 98_skills and then distribute with `uv run src/hub.py export --repo <repo>` (uncommitted skills are not distributed). It writes only to working trees that have the default branch checked out and skips other branches (work in progress). Deliver to another branch with `--path <worktree>`, after confirming with the user.
 
-shared のスキルを取り込むと、それを使う全リポジトリに次回配布される。取り込む前に影響するリポジトリを示す:
+Importing a shared skill means it is distributed to every repository that uses it at the next distribution. Before importing, show the affected repositories:
 
 ```bash
 jq -r --arg n <name> '.repos | to_entries[] | select(.value.shared | index($n)) | .key' skills/repos.json
 ```
 
-「このリポジトリだけの変更にしたい」と言われたら、それは非共通化なので skill-share に渡す。`--to` は付けない（分類を変えるのは skill-share）。
+If the user says they want the change for this repository only (e.g. "このリポジトリだけの変更にしたい"), that is un-sharing, so hand it to skill-share. Do not add `--to` (changing the classification is skill-share's job).
 
-**both / unknown** でユーザーが選んだら:
-- リポジトリ版を残す: `uv run src/hub.py import <repo> <name> --force`。
-- ハブ版を残す: `--force` 付きの配布で上書きする。これは配布なので手順 3 で行う（取り込みを先に済ませ、`uv run src/hub.py check-paths` を通してから）。`--force` はそのリポジトリの `repo` / `both` / `unknown` のスキルを全部上書きするので、他に該当があれば先に取り込むか、ハブ版でよいかユーザーに確認しておく。
+For **both / unknown**, once the user has chosen:
+- Keep the repository version: `uv run src/hub.py import <repo> <name> --force`.
+- Keep the hub version: overwrite with a distribution using `--force`. This is a distribution, so do it in step 3 (finish the imports first, and make `uv run src/hub.py check-paths` pass before it). `--force` overwrites every `repo` / `both` / `unknown` skill in that repository, so if there are others, import them first or confirm with the user that the hub version is fine.
 
-skill-share から「`unknown` はハブ版を残す」と渡された場合（未管理の版を共通化したリポジトリ）は、ユーザーの判断は済んでいるのでハブ版を残す。`import` はしない。
+When skill-share hands over with "keep the hub version for `unknown`" (a repository where an unmanaged version was shared), the user's decision is already made, so keep the hub version. Do not `import`.
 
-**unmanaged** は、上から順に確かめる。
+For **unmanaged**, check in order from the top.
 
 ```bash
 cd ~/project/98_skills
-{ find skills/shared -mindepth 1 -maxdepth 1 -type d -name '<name>'; find skills/repos -mindepth 2 -maxdepth 2 -type d -name '<name>'; }   # ハブの同名（グロブは zsh で止まるので使わない）
-git log --oneline -- 'skills/shared/<name>/*' 'skills/repos/*/<name>/*' 'shared/<name>/*' 'repos/*/<name>/*' | head -3   # ハブでの履歴（後ろの 2 つは skills/ に移す前の配置。クォートして git に渡す）
+{ find skills/shared -mindepth 1 -maxdepth 1 -type d -name '<name>'; find skills/repos -mindepth 2 -maxdepth 2 -type d -name '<name>'; }   # same name in the hub (do not use globs; they stop in zsh)
+git log --oneline -- 'skills/shared/<name>/*' 'skills/repos/*/<name>/*' 'shared/<name>/*' 'repos/*/<name>/*' | head -3   # history in the hub (the last two are the layout before the move into skills/. Quote them and pass them to git)
 ```
 
-1. **配布をやめたスキルの残骸**: ハブの同名のどれかと `diff -r` で同一、または同名は無いがハブに履歴がある。取り込まずに skill-share の「配布をやめる」（コピーを消すか残すか）に渡す。
-2. **既存スキルの改変版**: ハブに同名があり、内容が違う。skill-share に渡す（`own` として取り込むと改変版が 1 つ増える）。
-3. **新しいスキル**: ハブに同名も履歴も無い。取り込むかユーザーに確認し、取り込むなら `uv run src/hub.py import <repo> <name>`（そのリポジトリの own になる）。
+1. **Leftover of a skill whose distribution was stopped**: identical under `diff -r` to one of the same-named skills in the hub, or there is no same name but the hub has history. Do not import it; hand it to "Stop distributing" in skill-share (delete the copy or keep it).
+2. **Variant of an existing skill**: the hub has the same name and the content differs. Hand it to skill-share (importing it as `own` adds one more variant).
+3. **New skill**: the hub has neither the same name nor history. Ask the user whether to import it, and if so `uv run src/hub.py import <repo> <name>` (it becomes own for that repository).
 
-取り込んだら `git -C ~/project/98_skills diff` を見せる。
+After importing, show `git -C ~/project/98_skills diff`.
 
-### 3. 配布する
+### 3. Distribute
 
-取り込みでハブが変わったかもしれないので、どの配布（`--force` 付きを含む）の直前にも `uv run src/hub.py check-paths` を実行し、exit 0 を確認する（取り込んだスキルに絶対パスが入っていれば、ここで止めて skill-share に渡す）。
+An import may have changed the hub, so right before every distribution (including ones with `--force`) run `uv run src/hub.py check-paths` and confirm exit 0 (if an imported skill contains an absolute path, stop here and hand it to skill-share).
 
 ```bash
 uv run src/hub.py check-paths
-uv run src/hub.py export                         # または --repo <repo>
-uv run src/hub.py export --repo <repo> --force   # both / unknown でハブ版を残すと決めたリポジトリだけ
-uv run src/hub.py diff                 # drift: 0 を確認
+uv run src/hub.py export                         # or --repo <repo>
+uv run src/hub.py export --repo <repo> --force   # only for repositories where keeping the hub version was decided for both / unknown
+uv run src/hub.py diff                 # confirm drift: 0
 ```
 
-drift が残るのが、ユーザーが残すと決めた `unmanaged`（配布をやめたスキルのコピーなど）だけなら、それを報告して終える。
+If the only remaining drift is `unmanaged` skills the user decided to keep (such as copies of skills whose distribution was stopped), report that and finish.
 
-### 4. 報告する
+### 4. Report
 
-- 配布・取り込みしたスキルと、各リポジトリの `git -C <repo> status --short -- .claude/skills`。
-- `.hub-manifest` が未追跡なら、そのリポジトリでコミットするか決めてもらう。
-- git 管理外のリポジトリ（`.git` が無いもの）は差分で確認・復元できないことを伝える。
-- `.gitignore` で除外されている配布物は git に出ないことを伝える（`*-workspace/` は配布しない）。
+- The skills distributed and imported, and `git -C <repo> status --short -- .claude/skills` for each repository.
+- If `.hub-manifest` is untracked, have the user decide whether to commit it in that repository.
+- Tell the user that a repository not under git (one without `.git`) cannot be verified or restored from a diff.
+- Tell the user that distributed files excluded by `.gitignore` do not show up in git (`*-workspace/` is not distributed).
 
-コミットは、ハブも各リポジトリもユーザーに言われたときだけする。
+Commit only when the user tells you to, in the hub and in each repository alike.
 
-## リポジトリを管理下に入れる・コミットが止められた
+## Bringing a repository under management / a commit was blocked
 
-- 新しいリポジトリにスキルを配りたい（`skills/repos.json` に無い）と言われたら、skill-register に渡す。
-- pre-commit が止めるのは既定のブランチ（main など）でだけ。ほかのブランチでは知らせるだけなので、そのまま開発を続け、マージの前に `--here` か、マージの後に `--ref main` で取り込む。
-- 登録済みのリポジトリで `.claude/skills` のコミットが pre-commit に止められたと言われたら、または Claude Code のフックから
-  「skills hub: このリポジトリの .claude/skills に、ハブへ取り込まれていない変更がある」と伝えられたら、手順 1 から処理する
-  （`uv run src/hub.py check-repo <名前> --path <作業ツリー>` で同じ一覧が出る）。
+- If the user wants to distribute skills to a new repository (one not in `skills/repos.json`), hand it to skill-register.
+- pre-commit blocks only on the default branch (main, etc.). On other branches it only notifies, so continue development as is and import with `--here` before the merge or with `--ref main` after the merge.
+- If the user says a commit of `.claude/skills` in a registered repository was blocked by pre-commit, or a Claude Code hook tells you
+  "skills hub: このリポジトリの .claude/skills に、ハブへ取り込まれていない変更がある" (the hook prints this message in Japanese), handle it from step 1
+  (`uv run src/hub.py check-repo <repo> --path <worktree>` prints the same list).
 
-## してはいけないこと
+## What not to do
 
-- リポジトリ側の `.claude/skills` を直接編集する（直すのはハブ。リポジトリで直してしまったら取り込む）。
-- どちらを残すかユーザーが決める前に `--force` を使う。
-- `import` に `--to` を付ける、`repos.json` の `shared` / `own` を書き換える（分類の変更は skill-share）。
-- `src/` の検査を書き換えて検査を通す。
+- Edit `.claude/skills` on the repository side directly (fixes go in the hub. If you already fixed it in the repository, import it).
+- Use `--force` before the user has decided which to keep.
+- Add `--to` to `import`, or rewrite `shared` / `own` in `repos.json` (changing the classification is skill-share's job).
+- Rewrite the checks in `src/` to make the checks pass.
