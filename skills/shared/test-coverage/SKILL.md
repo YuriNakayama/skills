@@ -1,4 +1,5 @@
 ---
+name: test-coverage
 description: Analyze test coverage and generate missing tests
 ---
 

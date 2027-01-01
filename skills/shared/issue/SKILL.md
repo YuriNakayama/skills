@@ -161,7 +161,7 @@ experiment（本文はこの 3 つで合意を取る。詳しい結果の形は�
   - 表の下の補足（指標の出どころ、公式スコアではない等の注意）。
 
 **置き場所:** `<pipeline のディレクトリ>/<category>/plan/issue/<yyyymmdd>_<name>.md`（html なら `.html`）。
-- `pipeline` ディレクトリはリポジトリ内で探す（例: gga は `backend/pipeline`）。`<category>` はその直下で実験が関わるもの（例: `llm`、`rulebase`）。
+- `pipeline` ディレクトリはリポジトリ内で探す（例: `backend/pipeline`）。`<category>` はその直下で実験が関わるもの（例: `llm`、`rulebase`）。
 - `<yyyymmdd>` は作成日。`<name>` は英小文字・数字・ハイフンの短い名前（例: `blarglike-small-actor`）。日本語は GitHub の URL で崩れるので使わない。
 - `pipeline` ディレクトリが無いリポジトリでは `docs/plan/issue/` に置く。
 

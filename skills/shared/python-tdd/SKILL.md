@@ -1,4 +1,5 @@
 ---
+name: python-tdd
 description: Python TDD workflow - write pytest tests first, implement, verify 80%+ coverage
 ---
 

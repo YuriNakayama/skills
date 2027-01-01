@@ -1,4 +1,5 @@
 ---
+name: eval-driven
 description: Manage eval-driven development workflow
 ---
 

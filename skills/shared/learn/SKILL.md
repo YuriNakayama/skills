@@ -1,4 +1,5 @@
 ---
+name: learn
 description: Analyze the current session and extract reusable patterns as skills
 ---
 

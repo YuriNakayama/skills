@@ -1,4 +1,5 @@
 ---
+name: instinct-import
 description: Import instincts from teammates, Skill Creator, or other sources
 command: /instinct-import
 implementation: python3 .claude/skills/learn/scripts/instinct-cli.py import <file>

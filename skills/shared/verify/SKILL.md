@@ -1,4 +1,5 @@
 ---
+name: verify
 description: Run comprehensive verification on current codebase state
 ---
 

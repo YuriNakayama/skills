@@ -1,4 +1,5 @@
 ---
+name: update-codemaps
 description: Analyze the codebase structure and update architecture documentation
 ---
 

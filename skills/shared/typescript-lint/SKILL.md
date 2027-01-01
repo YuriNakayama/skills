@@ -1,4 +1,5 @@
 ---
+name: typescript-lint
 description: Incrementally fix TypeScript build and lint errors
 ---
 
