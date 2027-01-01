@@ -6,18 +6,14 @@ description: >
   raise or record an issue, ticket or TODO on GitHub — "issue にして", "issue を作って",
   "issue 立てて", "チケット化して", "後でやるので issue に残して", "バグとして登録して",
   "実験の issue を立てて" — even when they only name the problem in one line and never
-  say "GitHub". Picks a template by kind (bug / enhancement / experiment), fills
-  anything undecided with [TBD] instead of guessing, links related existing issues,
-  splits independent problems into separate issues when that reads better, and creates
-  them without a draft round-trip; an issue with open [TBD] items gets a "[TBD] " title
-  prefix. Every issue also gets an agreed picture of the result (measured values where
-  they exist, placeholder data elsewhere), committed to a feature/ branch and linked: an
-  "output image" for experiments (problem, hypothesis, approach, conditions, which logs
-  verify it, matplotlib figures, how to read the result), a "verification image"
-  (docs/develop/evidence/issue/...) for bugs and enhancements. Also use it to fill in
-  the [TBD] items of an existing issue later — "#12 の TBD を埋めて", "TBD を埋めたい",
-  "未定だったところが決まった" — updating the body, the linked image and the title
-  prefix. Not for pull requests or for commenting on / closing issues.
+  say "GitHub". Picks a template by kind (bug / enhancement / experiment), writes [TBD]
+  for anything undecided instead of guessing, and creates the issue without a draft
+  round-trip. Every issue links a file, committed to a feature/ branch, that shows the
+  agreed result: an output image for experiments (problems, hypotheses, approach,
+  conditions, logs, matplotlib figures, how to read the result) or a verification image
+  for bugs and enhancements. Also use it to fill in the [TBD] items of an existing
+  issue — "#12 の TBD を埋めて", "TBD を埋めたい", "未定だったところが決まった". Not for
+  pull requests or for commenting on / closing issues.
 ---
 
 # Issue Creation
@@ -76,14 +72,22 @@ Make two or three keywords from the request and search, closed issues included.
 gh issue list --state all --search "<keywords>" --limit 5
 ```
 
-List clearly related issues as `#<number>` under 「関連」 at the end of the body. Do not stop because something looks like a duplicate (the user's preference), but say so in the report if the content is nearly the same. Leave unrelated hits out.
+List clearly related issues as `#<number>` under 「関連」 at the end of the body. Leave unrelated hits out.
+
+**If an open issue already plans nearly the same work, do not create a second issue beside it.** Two issues for one plan split the discussion and leave the reader unsure which one is current. Do not stop to ask either; pick one of these and go on:
+
+- The existing issue can hold the request: add the request to it (rewrite its body and its linked image with `gh issue edit` and the contents API, as in "Filling in TBDs") and create nothing new.
+- The request is wider than the existing issue: create the new issue, carry the existing issue's content over into it, and list the existing one under 「関連」.
+
+Never close the existing issue yourself. In the report, say which issue was taken into which, and ask whether to close the one that is now covered.
 
 ### 5. Write the title and body
 
 **Title**
 - Japanese, 40 characters or fewer. A noun phrase or short sentence that tells what the issue is about on its own. Details go in the body.
-- Good: `blarglike: 10 分でスコアが 4 しか取れない` / `RunPod 起動時に vCPU 下限を指定できない`
-- Bad: `修正` / `バグ` / `いろいろ改善`
+- For a bug or an experiment, the title is **a short statement of the problem** (what is wrong now), not a name for the work. A title that names the work (「〜を足して確かめる」, 「〜を試す」) tells the reader what will be done but not why the issue exists.
+- Good: `blarglike: 10 分でスコアが 4 しか取れない` / `RunPod 起動時に vCPU 下限を指定できない` / `actor の出力を待つ間、敵や障害物に反応できない`
+- Bad: `修正` / `バグ` / `いろいろ改善` / `コントローラを足してスコアが上がるか確かめる`
 - Count the characters after writing it (`python3 -c "print(len('<title>'))"`; letters, digits, symbols and spaces each count as one). If it is over 40, shorten it in this order: replace module names and paths with a short everyday name (`evaluate.report の HTML` → `レポート`) → move qualifiers such as 「run ごとの」 to the body → tighten particles. The limit keeps the title readable at a glance in the issue list.
   - Example: `evaluate.report の HTML に run ごとの LLM トークン数を出す` (45) → `レポートに LLM トークン数を出す` (19)
 - If even one `[TBD]` remains in the body, the verification image or the output image, make the title `[TBD] <title>`, so that undecided issues stand out in the list. The 40-character limit applies to the part after `[TBD] `.
@@ -130,9 +134,11 @@ experiment (the body holds only these three sections; the detailed shape of the 
 ## 概要
 ## 仮説
 ## アウトプットイメージ
-[<file name>](<URL on GitHub>)
+[issue.md](<URL on GitHub>)
 ## 関連
 ```
+
+「仮説」 in the body is the same numbered list as 「仮説」 in the output image, word for word.
 
 ### 6. Make the verification image or output image
 
@@ -141,7 +147,7 @@ For every kind, first give a concrete shape to **what should be visible when the
 | Kind | Name | Location |
 |---|---|---|
 | bug / enhancement | verification image（検証イメージ） | `docs/develop/evidence/issue/<label>_<issue number>_<name>/example.md` |
-| experiment | output image（アウトプットイメージ） | `<pipeline directory>/<category>/plan/issue/<yyyymmdd>_<name>.md`, with `figures/` next to it |
+| experiment | output image（アウトプットイメージ） | `docs/plan/issue/<yyyymmdd>_<name>/issue.md`, with its figures in `figure/` in the same folder |
 
 The two sections below say how to write each one. "Branch and commits" after them applies to both. Step 7 gives the order of work.
 
@@ -157,33 +163,39 @@ The two sections below say how to write each one. "Branch and commits" after the
 
 #### Output image (experiment)
 
-The output image gives a shape, with measured values and placeholder data, to **what results the finished experiment should produce**. Its purpose is to agree, before any result is seen, on which problem is addressed, what the hypothesis is, what is changed, which logs feed which figures, and which outcome leads to which decision.
+The output image gives a shape, with measured values and placeholder data, to **what results the finished experiment should produce**. Its purpose is to agree, before any result is seen, on which problem is addressed, what the hypotheses are, what is changed, which logs feed which figures, and which outcome leads to which decision. The reader must be able to follow one line all the way through: this problem → this hypothesis → this change → this figure or table → this decision. Nothing in that chain may be left vague.
 
 **Structure** (markdown; write these headings in this order. If one is missing, the reader cannot tell what the experiment checks)
 
 | Heading | What to write |
 |---|---|
 | 用語 | A table of terms that only someone who knows the repository would understand, with their meanings. Leave the heading out if there are none |
-| 課題 | What is happening now |
-| 仮説 | What changes, and how which metric moves as a result. Use the same metric names as in 「検証に使うログ」 |
-| アプローチ | A table with one row per change, columns: 工夫・中身・元にした根拠・変える場所 |
+| 課題 | What is happening now. At most 3 bullets |
+| 仮説 | A numbered list, at most 5. What changes, and how which metric moves as a result. Use the same metric names as in 「検証に使うログ」 |
+| アプローチ | A table with one row per change, columns: 工夫・中身・対応する課題と仮説・元にした根拠 |
 | 条件 | A table of the conditions compared and what each one is. The baseline condition (今の設定) goes in the first row |
 | 検証に使うログ | A table with one row per metric, columns: 指標・読むログ・計算・図表 |
 | 結果 | Figures and tables, each with a number and a caption (「図 1」, 「表 1」) |
-| 読み方 | A table with columns: 見る結果・どうなったら・判断 |
+| 結果の読み方 | A table with columns: 仮説・見る結果・どうなったら・判断 |
 
-- **課題:** If measured values exist, write them with their source (for example the path of a result report). For anything not measured yet, write 「今の設定のログで先に測る」 and name the figure that will show it (for example 「図 2 の『今の設定』」). Never state something unmeasured as a fact.
-- **アプローチ:** 「元にした根拠」 is a paper, an earlier experiment, an issue and so on; write 「なし」 if there is none. 「変える場所」 is a file or directory; for something that does not exist yet, write 「新しく作る」.
+- **課題:** Write only facts that hold now, each with its source when it is a measured value (for example the path of a result report). Leave out two things, because neither is a problem:
+  - plans to measure (「まだ測っていない」, 「今の設定のログで先に測る」)
+  - guesses (「〜の可能性がある」, 「〜と予想しているが、確かめていない」)
+
+  Something you believe about the current state but have not measured is a hypothesis. Write it as the first hypothesis, about the baseline condition (「今の設定では、ゲーム時間の半分以上が actor の出力待ちである」), and give it a row in 「結果の読み方」 for the case where it turns out false.
+- **課題 and 仮説 are short.** Each sentence carries what the reader needs to follow the experiment and nothing more. Background, mechanisms and the sources of ideas go in 「アプローチ」 or 「用語」.
+- **仮説:** Every hypothesis must be checkable by a figure or table in 「結果」; if none shows it, add the figure or drop the hypothesis. Every hypothesis has at least one row in 「結果の読み方」.
+- **アプローチ:** 「対応する課題と仮説」 names the problem the change addresses and the numbers of the hypotheses that test it (for example 「出力を待つ間に反応できない（仮説 2、4）」). 「元にした根拠」 is a paper, an earlier experiment, an issue and so on; write 「なし」 if there is none. Do not write where the code will change (file names, positions in the code): that is decided in the later task that implements the change, and designing the analysis does not need it.
 - **検証に使うログ:** In 「読むログ」, go down to the file, the event type and the field name. Before writing a field name, confirm in the code or in an actual log that it exists. For a log that is not emitted yet, say 「新しく足す」 explicitly. Write `[TBD]` for anything you could not confirm.
 - **Numbers in 結果:** For the baseline condition, use measured values when an existing result report or log has them. Use placeholder values only where nothing has been measured and for the conditions still to be tried. Numbers in tables and figures must agree.
-- **読み方:** Besides the criterion for adopting a condition, give rows for the cases where the hypothesis does not hold. For example: if the problem measured first turns out small, do not implement the change; if the metric moves but the score does not, conclude that the problem is not the main cause.
+- **結果の読み方:** 「仮説」 holds the number of the hypothesis that the row decides. Besides the criterion for adopting a condition, give rows for the cases where a hypothesis does not hold. For example: if the hypothesis about the baseline is false, the problem is small, so do not implement the change; if the metric moves but the score does not, conclude that the problem is not the main cause.
+- **No contradiction between 課題, 仮説 and アプローチ.** Every change in 「アプローチ」 answers a problem in 「課題」 and is tested by a hypothesis; every hypothesis is about something that a condition actually does; one thing has one name everywhere in the file.
+- **Every table row reads on its own.** A reader who looks at one row, without the rows above it or the text around it, must understand it. Do not write 「同じ」, 「上の行と同じ」 or 「上記」; repeat the words. Use the standard term where one exists instead of a phrase of your own, and define in 「用語」 any term the repository made up. If a `clarify` skill is available, apply it to the finished file.
 - Write `[TBD]` for any undecided condition, metric or adoption criterion.
 
-**Location:** `<pipeline directory>/<category>/plan/issue/<yyyymmdd>_<name>.md`.
-- Find the `pipeline` directory inside the repository (for example `backend/pipeline`). `<category>` is the directory right under it that the experiment concerns (for example `llm`, `rulebase`).
-- `<yyyymmdd>` is the creation date. `<name>` is a short name in lowercase letters, digits and hyphens (for example `blarglike-small-actor`). Do not use Japanese in it; it breaks GitHub URLs.
-- In a repository with no `pipeline` directory, use `docs/plan/issue/`.
-- Figures go in `figures/<output image file name without its extension>/<figure name>.png`, next to the output image.
+**Location:** `docs/plan/issue/<yyyymmdd>_<name>/issue.md`. Each issue has its own folder, which holds the output image and its figures and nothing else.
+- `<yyyymmdd>` is the creation date. `<name>` is a short name in lowercase letters, digits and hyphens, taken from the title (for example `blarglike-plan-slow`). Do not use Japanese in it; it breaks GitHub URLs.
+- Figures go in `docs/plan/issue/<yyyymmdd>_<name>/figure/<figure name>.png`.
 
 **Figures**
 
@@ -194,12 +206,13 @@ Every comparison, distribution and trend gets a figure; tables are there to supp
 - Every figure has a title, axis names with units, a legend, and a value label on every bar or point, so that it can be understood without the surrounding text.
 - What to draw: grouped bars per bin for the spread of times or scores, grouped bars for comparisons across conditions or targets, lines for change over time.
 - Draw PNGs with matplotlib (mermaid `xychart-beta` cannot draw grouped bars or a legend).
-- These rules win where they differ from what a data-visualization or matplotlib skill recommends (such skills may suggest labelling only some values, or small multiples per condition). Use those skills only to look up how to write matplotlib code.
+- **When the experiment runs over several targets (games, datasets, tasks), also show the breakdown per target.** An average over targets hides a target that moved the other way. Add a table with one row per target and condition and, where the values of single trials matter, one figure per target that holds all the conditions (one panel per condition with the same axis ranges, or all conditions in the same axes).
+- If a `data-visualization` or `matplotlib` skill is available, follow it for everything these rules do not cover. These rules win where they differ (such skills may suggest labelling only some values, or a separate figure per condition).
 - Embed each figure by relative path, with its number and caption above it.
   ```markdown
   **図 1　plan 1 回の所要時間の分布**
 
-  ![plan 1 回の所要時間の分布](figures/20261220_blarglike-plan-input/fig_plan_time.png)
+  ![plan 1 回の所要時間の分布](figure/fig_plan_time.png)
   ```
 
 Build the drawing script from the template below and keep it in a temporary file (do not commit it). `matplotlib_fontja` is a package that bundles a Japanese font; importing it is enough to draw Japanese labels, whether or not the machine has a Japanese font installed.
@@ -271,7 +284,7 @@ Figure PNGs are committed to the same branch with the same API. Their base64 can
 
 ```bash
 base64 < <figure PNG> | tr -d '\n' > <temp file.b64>
-gh api -X PUT "repos/{owner}/{repo}/contents/<figures path>/<figure name>.png" \
+gh api -X PUT "repos/{owner}/{repo}/contents/docs/plan/issue/<yyyymmdd>_<name>/figure/<figure name>.png" \
   -f message="docs: <name> のアウトプットイメージの図" \
   -F content=@<temp file.b64> \
   -f branch="feature/<name>"
@@ -280,7 +293,7 @@ gh api -X PUT "repos/{owner}/{repo}/contents/<figures path>/<figure name>.png" \
 After committing all the figures, list the file names on the branch and compare them one by one with the paths embedded in the output image. If a name differs by even one character, the figure does not show on GitHub.
 
 ```bash
-gh api "repos/{owner}/{repo}/contents/<figures path>?ref=feature/<name>" --jq '.[].name'
+gh api "repos/{owner}/{repo}/contents/docs/plan/issue/<yyyymmdd>_<name>/figure?ref=feature/<name>" --jq '.[].name'
 ```
 
 The link to write in the issue is `https://github.com/<owner>/<repo>/blob/feature/<name>/<path>`.
@@ -292,10 +305,19 @@ Write the body to a temporary file and pass it with `--body-file` (do not embed 
 - experiment:
   1. Write the output image to a temporary file.
   2. Draw the figures, open them and check them. If the numbers disagree with the table, fix one or the other.
-  3. Create the branch and commit the figures.
-  4. Compare the committed figure file names with the paths embedded in the output image.
-  5. Commit the output image.
-  6. Create the issue with a body that links to it.
+  3. Have the output image reviewed (below) and fix what the review finds. Redraw a figure if what it shows changed.
+  4. Create the branch and commit the figures.
+  5. Compare the committed figure file names with the paths embedded in the output image.
+  6. Commit the output image.
+  7. Create the issue with a body that links to it.
+
+  **Review of the output image.** Whoever wrote a plan reads its gaps as filled, so the check is done by a reader who has only the file. If you can start a subagent, give it the output image and the figures, without your own explanation, and ask it to report each of these with the place and the reason:
+  - contradictions between 「課題」, 「仮説」 and 「アプローチ」 (a change that answers no problem, a hypothesis about something no condition does, one thing under two names)
+  - hypotheses that the figures and tables in 「結果」 would neither confirm nor refute, and hypotheses with no row in 「結果の読み方」
+  - sentences in 「課題」 that are a plan to measure or a guess
+  - table rows that cannot be understood without another row
+
+  If you cannot start a subagent, reread the file yourself against the same four points. Fix every finding you agree with; do not ask the user about them.
 - bug / enhancement (the verification image's path needs the issue number):
   1. Create the issue with nothing under 「検証イメージ」 and note its number.
   2. Create the branch and commit the verification image to `docs/develop/evidence/issue/<label>_<number>_<name>/example.md`.
@@ -335,7 +357,7 @@ Then one line each for:
 - the URL of the PR, that the user is the one to merge it, and that once they say it is merged you will rewrite the issue's link to point at the default branch
 - that implementation and running the experiment happen on a different branch from this PR
 - that an issue left with `[TBD]` can be completed later by asking 「#<番号> の TBD を埋めて」
-- the existing issues listed as related, and any possible duplicate
+- the existing issues listed as related; if an existing issue was taken into another (step 4), which into which, and the question whether to close the one now covered
 
 ## Filling in TBDs
 
@@ -347,7 +369,7 @@ When asked something like 「#12 の TBD を埋めて」 or 「未定だった�
    - Use the values given in the request.
    - For what is missing, list the remaining `[TBD]` items and ask the user (use a question tool that offers choices if one is available, and add candidates found in the repository as recommendations). Ask at most four at a time.
    - Leave as `[TBD]` anything the user says is still undecided. Do not guess.
-4. **Rewrite.** Replace `[TBD] <what was undecided>` with what was decided. Adjust the surrounding text only as far as the new value needs to read well. Do not change headings or structure. An output image in an older form (no 「課題」 or 「検証に使うログ」 section, mermaid charts) is also left in its form unless the user asks to rebuild it: fill in only the `[TBD]` items.
+4. **Rewrite.** Replace `[TBD] <what was undecided>` with what was decided. Adjust the surrounding text only as far as the new value needs to read well. Do not change headings or structure. An output image in an older form or at an older location (a `<yyyymmdd>_<name>.md` file under a `plan/issue/` directory with its figures in `figures/<yyyymmdd>_<name>/`, a 「読み方」 heading, a 「変える場所」 column, no 「課題」 or 「検証に使うログ」 section, mermaid charts) is also left in its form and at its path unless the user asks to rebuild or move it: fill in only the `[TBD]` items.
 5. **Fix the title.** Once no `[TBD]` is left in the body or the linked file, remove the leading `[TBD] ` from the title. If any remains, keep it.
 6. **Apply.**
    ```bash
@@ -355,7 +377,7 @@ When asked something like 「#12 の TBD を埋めて」 or 「未定だった�
    ```
    If the linked file changed, overwrite it on the same branch with a contents API PUT (add `-f sha=<the sha you noted>`).
    If the filled-in values change anything drawn in a figure (a condition name, numbers, an axis, a threshold line), redraw that figure and overwrite it at the same path. If nothing drawn changes, leave the figures alone. To redraw:
-   1. Note the current figures and their `sha`: `gh api "repos/{owner}/{repo}/contents/<figures path>?ref=<branch>" --jq '.[] | {name, sha, download_url}'`
+   1. Note the current figures and their `sha`: `gh api "repos/{owner}/{repo}/contents/<folder of the figures>?ref=<branch>" --jq '.[] | {name, sha, download_url}'`
    2. Fetch the current PNG (`gh api "repos/{owner}/{repo}/contents/<figure path>?ref=<branch>" -H "Accept: application/vnd.github.raw" > <temp file.png>`), open it, and note the chart type, each condition's colour and pattern, the axes and how values are labelled.
    3. Redraw in the same form, changing only what changed (the script that drew the figure was not kept, so build one from the template in step 6). Open the new figure and compare it with the original.
    4. Overwrite with `-f sha=<the sha you noted>`.
@@ -421,7 +443,7 @@ xychart-beta
 
 **Request:** 「plan の入力を減らしたら blarglike のスコアが上がるか試したい。実験の issue 立てて」
 
-Title: `[TBD] blarglike: plan の入力を減らすとスコアが上がるか試す` (`[TBD]` items remain in the output image)
+Title: `[TBD] blarglike: plan の更新が 10 分で 35 回しかできない` (`[TBD]` items remain in the output image; the title states the problem, not 「plan の入力を減らして試す」)
 
 Label: `enhancement` (when the repository has no `experiment` label)
 
@@ -430,48 +452,52 @@ Label: `enhancement` (when the repository has no `experiment` label)
 blarglike で plan に渡す入力を減らし、計画の更新が速くなってスコアが上がるかを確かめる。
 
 ## 仮説
-- plan が 1 回 17 秒かかり、状況の変化に追いつけていない
-- 入力を減らせば plan が速くなり、更新回数が増えてスコアが上がる
+1. 今の設定では、計画が古いまま行動していた時間の割合が半分を超える。
+2. plan の入力トークンを減らすと、plan 1 回の所要時間が短くなり、plan の回数が増える。
+3. plan の回数が増えると、計画が古いまま行動していた時間の割合が下がる。
+4. 計画が古いまま行動していた時間の割合が下がると、正規化スコアが上がる。
 
 ## アウトプットイメージ
-[20261220_blarglike-plan-input.md](https://github.com/<owner>/<repo>/blob/feature/blarglike-plan-input/backend/pipeline/llm/plan/issue/20261220_blarglike-plan-input.md)
+[issue.md](https://github.com/<owner>/<repo>/blob/feature/blarglike-plan-slow/docs/plan/issue/20261220_blarglike-plan-slow/issue.md)
 ```
 
-`backend/pipeline/llm/plan/issue/20261220_blarglike-plan-input.md` (its figures go in `figures/20261220_blarglike-plan-input/` next to it):
+`docs/plan/issue/20261220_blarglike-plan-slow/issue.md` (its figures go in `docs/plan/issue/20261220_blarglike-plan-slow/figure/`):
 
 ````markdown
-# blarglike: plan の入力を減らす実験 — アウトプットイメージ
+# blarglike: plan の更新が 10 分で 35 回しかできない — アウトプットイメージ
 
 ## 用語
 
 | 用語 | 意味 |
 |---|---|
 | plan | エージェントが次の行動計画を LLM に出力させる呼び出し |
+| 計画が古いまま行動していた時間 | 計画を作ってから 10 秒以上たった後に、その計画で行動していた秒数 |
 | 正規化スコア | ゲームの得点を 0〜1 に直した値。`score.json` に出力される |
 
 ## 課題
 
 - plan が 1 回平均 17 秒かかり、10 分で 35 回しか計画を更新できていない（`docs/report/20261215_blarglike.md` の実測値）。
-- 計画が古いまま行動している時間がどれだけあるかは、まだ測っていない。今の設定のログで先に測る（図 2 の「今の設定」）。
+- blarglike の正規化スコアは 0.003 である（`docs/report/20261215_blarglike.md` の実測値）。
 
 ## 仮説
 
-- plan の入力トークンを減らすと、plan 1 回の所要時間が短くなる。
-- 所要時間が短くなると plan の回数が増え、計画が古いまま行動していた時間の割合が下がる。
-- その割合が下がると、正規化スコアが上がる。
+1. 今の設定では、計画が古いまま行動していた時間の割合が半分を超える。
+2. plan の入力トークンを減らすと、plan 1 回の所要時間が短くなり、plan の回数が増える。
+3. plan の回数が増えると、計画が古いまま行動していた時間の割合が下がる。
+4. 計画が古いまま行動していた時間の割合が下がると、正規化スコアが上がる。
 
 ## アプローチ
 
-| 工夫 | 中身 | 元にした根拠 | 変える場所 |
+| 工夫 | 中身 | 対応する課題と仮説 | 元にした根拠 |
 |---|---|---|---|
-| 入力を減らす | [TBD] 減らし方（候補: 過去の観測を直近 5 件に絞る） | なし | `backend/pipeline/llm/prompt/plan.py` |
+| plan の入力を減らす | [TBD] 減らし方（候補: 過去の観測を直近 5 件に絞る） | plan の更新が 10 分で 35 回しかできない（仮説 2、3、4） | なし |
 
 ## 条件
 
 | 条件 | 内容 |
 |---|---|
 | 今の設定 | plan の入力は平均約 3 万トークン |
-| 入力を減らした設定 | 今の設定に、上の工夫を足す |
+| 入力を減らした設定 | 今の設定の plan の入力を、アプローチの表の工夫で減らす |
 
 ## 検証に使うログ
 
@@ -481,22 +507,22 @@ blarglike で plan に渡す入力を減らし、計画の更新が速くなっ�
 |---|---|---|---|
 | plan 1 回の所要時間 | `ev: plan` の `data.llm_s` | 値の分布と平均 | 図 1、表 1 |
 | plan の回数 | `ev: plan` の行数 | 10 分あたりの行数 | 表 1 |
-| 計画が古いまま行動していた時間の割合 | 新しく足す `ev: plan_stale`（計画を作った時刻と使った時刻） | 差が 10 秒以上の行動の秒数 ÷ ゲームの長さ | 図 2、表 1 |
+| 計画が古いまま行動していた時間の割合 | 新しく足す `ev: plan_stale`（計画を作った時刻と使った時刻） | 計画を作ってから 10 秒以上たった行動の秒数 ÷ ゲームの長さ | 図 2、表 1 |
 | 正規化スコア | `score.json` の `normalized` | そのままの値 | 図 3、表 1 |
 
 ## 結果
 
 **図 1　plan 1 回の所要時間の分布**
 
-![plan 1 回の所要時間の分布](figures/20261220_blarglike-plan-input/fig_plan_time.png)
+![plan 1 回の所要時間の分布](figure/fig_plan_time.png)
 
 **図 2　計画が古いまま行動していた時間の割合**
 
-![計画が古いまま行動していた時間の割合](figures/20261220_blarglike-plan-input/fig_stale.png)
+![計画が古いまま行動していた時間の割合](figure/fig_stale.png)
 
 **図 3　条件ごとの正規化スコア**
 
-![条件ごとの正規化スコア](figures/20261220_blarglike-plan-input/fig_score.png)
+![条件ごとの正規化スコア](figure/fig_score.png)
 
 **表 1　条件ごとのまとめ**
 
@@ -505,14 +531,17 @@ blarglike で plan に渡す入力を減らし、計画の更新が速くなっ�
 | 今の設定 | 17 | 35 | 60% | 0.003 |
 | 入力を減らした設定 | 6 | 90 | 20% | 0.02 |
 
-## 読み方
+## 結果の読み方
 
-| 見る結果 | どうなったら | 判断 |
-|---|---|---|
-| 図 2 の「今の設定」 | 計画が古いまま行動していた時間の割合が小さい | 課題が小さいので、工夫は実装しない |
-| 図 1 | 入力を減らしても所要時間の分布が変わらない | 遅さの原因は入力の量ではないと判断し、別の原因を調べる |
-| 図 3 と表 1 | 正規化スコアが今の設定より [TBD] 以上高い | 入力を減らした設定を採用する |
-| 図 1 と図 3 | plan は速くなったが、正規化スコアが変わらない | plan の遅さは主因ではないと判断する |
+| 仮説 | 見る結果 | どうなったら | 判断 |
+|---|---|---|---|
+| 1 | 図 2 の「今の設定」 | 計画が古いまま行動していた時間の割合が半分以下 | 課題が小さいので、plan の入力を減らす工夫は実装しない |
+| 2 | 図 1 と表 1 | 入力を減らした設定でも、plan 1 回の所要時間の分布が今の設定と変わらない | plan の遅さの原因は入力の量ではないと判断し、別の原因を調べる |
+| 3 | 図 2 と表 1 | plan の回数は増えたが、計画が古いまま行動していた時間の割合が下がらない | plan の回数は、計画の古さの主因ではないと判断する |
+| 4 | 図 3 と表 1 | 入力を減らした設定の正規化スコアが、今の設定より [TBD] 以上高い | 入力を減らした設定を採用する |
+| 4 | 図 2 と図 3 | 計画が古いまま行動していた時間の割合は下がったが、正規化スコアが変わらない | 計画の古さは、スコアが低い主因ではないと判断する |
 ````
 
-図 1 is a single figure with the bars of the two conditions side by side for each bin of the time (0〜5 秒, 5〜10 秒, …). 今の設定 is grey, 入力を減らした設定 is coloured and hatched, and the figure has a legend and value labels. 図 2 and 図 3 use the same colours and patterns, again with one bar per condition in a single figure.
+図 1 is a single figure with the bars of the two conditions side by side for each bin of the time (0〜5 秒, 5〜10 秒, …). 今の設定 is grey, 入力を減らした設定 is coloured and hatched, and the figure has a legend and value labels. 図 2 and 図 3 use the same colours and patterns, again with one bar per condition in a single figure. The experiment has one target (blarglike), so there is no breakdown per target.
+
+Two things to notice. 「計画が古いまま行動している時間が長い」 has not been measured, so it is not under 「課題」: it is 仮説 1, and the first row of 「結果の読み方」 says what to do if it is false. And every hypothesis has a figure or table that shows it and a row that decides it.

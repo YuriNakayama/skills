@@ -1,6 +1,6 @@
 {
   "number": 12,
-  "title": "[TBD] blarglike: actor を小さくすると遅れが減るか試す",
+  "title": "[TBD] blarglike: actor の出力が届くまでに平均 12 フレーム進む",
   "labels": [{"name": "enhancement"}],
-  "body": "## 概要\nactor のモデルを今より小さいものに替え、blarglike で遅れが減ってスコアが上がるかを確かめる。\n\n## 仮説\n- actor の応答待ちで操作が画面より遅れている\n- actor を小さいモデルにすれば応答が速くなり、`late_frames` が減ってスコアが上がる\n\n## アウトプットイメージ\n[20261220_blarglike-small-actor.md](https://github.com/YuriNakayama/gga/blob/feature/blarglike-small-actor/backend/pipeline/llm/plan/issue/20261220_blarglike-small-actor.md)\n"
+  "body": "## 概要\nactor のモデルを今より小さいものに替え、blarglike で遅れが減ってスコアが上がるかを確かめる。\n\n## 仮説\n1. actor を小さいモデルにすると、actor 1 回の所要時間が短くなり、`late_frames` が減る。\n2. `late_frames` が減ると、スコアが上がる。\n\n## アウトプットイメージ\n[issue.md](https://github.com/YuriNakayama/gga/blob/feature/blarglike-small-actor/docs/plan/issue/20261220_blarglike-small-actor/issue.md)\n"
 }
