@@ -23,10 +23,12 @@ on GPU, while staying numerically faithful to the original. Every port is
 anchored by a **parity test** that compares the JAX output to the Python
 original. That test is the contract — write it first, port until it passes.
 
-An in-repo reference implementation is `backend/simulate/orbit_wars/jax/`
-(fixed-size array pytree, masked-update pure `step`, `lax.scan` for order-
-dependent logic, parity against the Python reference — see
-`README.md`). Mirror its structure for new environments.
+If this repo already has a JAX port (a `jax/` package such as
+`backend/simulate/<competition>/jax/`, or a `*_jax.py` file), treat it as the
+reference implementation: fixed-size array pytree, masked-update pure `step`,
+`lax.scan` for order-dependent logic, parity against the Python reference.
+Mirror its structure for new environments. If there is none, follow
+`references/conversion-patterns.md`.
 
 ## First, check the port can actually pay off (throughput, not latency)
 
@@ -66,8 +68,9 @@ The parity test catches it in seconds on CPU.
    implementation plus anything it imports that also needs porting. Note the
    public contract: names, argument shapes, return shapes, dtypes.
 2. **Find a structural reference.** Look for an existing `*_jax.py` sibling or
-   a `test_*_parity.py` under `backend/tests/`, and read
-   `backend/simulate/orbit_wars/jax/` for env-level structure.
+   a `test_*_parity.py` under `backend/tests/`, and read an existing
+   `backend/simulate/<competition>/jax/` package, if the repo has one, for
+   env-level structure.
 3. **Write the parity test FIRST (RED).** A pytest that runs the Python
    original and the (not-yet-existing) JAX version on identical inputs and
    asserts they match within tolerance. See `## Parity test`.
@@ -97,7 +100,7 @@ uv run --directory backend pytest tests/unit/<path>/test_<name>_jax_parity.py -x
   state → step → reset → rollout → loss → update). For environments shared by
   several cases, place the port under `backend/simulate/<competition>/jax/`
   (see `.claude/rules/backend/simulate.md`) following the
-  structure of an existing port such as `simulate/orbit_wars/jax/`. Green one module's parity
+  structure of an existing port there, if any. Green one module's parity
   test before moving up the chain.
 
 ### Scope by the hot path, not by file size

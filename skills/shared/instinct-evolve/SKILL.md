@@ -1,4 +1,5 @@
 ---
+name: instinct-evolve
 description: Cluster related instincts into skills, commands, or agents
 command: /instinct-evolve
 implementation: python3 .claude/skills/learn/scripts/instinct-cli.py evolve

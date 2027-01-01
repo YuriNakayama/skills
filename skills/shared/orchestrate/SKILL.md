@@ -1,4 +1,5 @@
 ---
+name: orchestrate
 description: Sequential agent workflow for complex tasks
 ---
 

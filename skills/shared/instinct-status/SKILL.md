@@ -1,4 +1,5 @@
 ---
+name: instinct-status
 description: Show all learned instincts with their confidence levels
 command: /instinct-status
 implementation: python3 .claude/skills/learn/scripts/instinct-cli.py status

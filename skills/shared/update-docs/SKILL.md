@@ -1,4 +1,5 @@
 ---
+name: update-docs
 description: Sync documentation from source-of-truth
 ---
 

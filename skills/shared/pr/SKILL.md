@@ -1,4 +1,5 @@
 ---
+name: pr
 description: >
   Pull Request creation flow based on GitHub flow. Use whenever the user wants to
   open a PR, create a pull request, "PR を作って", merge feature work into main, or

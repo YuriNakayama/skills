@@ -1,4 +1,5 @@
 ---
+name: deploy
 description: Execute the repo's CD workflows on GitHub Actions through its dev/deploy script. Use when the user asks to deploy, "デプロイして", release to dev/stg/prod, or check a deployment. Reads the targets, environments and health checks from the repo itself; stops if the repo has no dev/deploy.
 ---
 

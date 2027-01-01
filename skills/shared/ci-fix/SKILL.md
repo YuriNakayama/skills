@@ -1,4 +1,5 @@
 ---
+name: ci-fix
 description: Check CI pipeline status and identify/fix failures when detected
 ---
 

@@ -1,4 +1,5 @@
 ---
+name: e2e-fix
 description: Check E2E test (Playwright) status and identify/fix failures when detected
 ---
 

@@ -1,4 +1,5 @@
 ---
+name: python-review
 description: Comprehensive Python code review for idiomatic patterns, async safety, type safety, and security
 ---
 

@@ -1,4 +1,5 @@
 ---
+name: release-tag
 description: Create a release tag on `main` following GitHub flow conventions (no release/* branch — tag the relevant `main` commit directly).
 ---
 
