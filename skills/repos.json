@@ -204,7 +204,9 @@
     "gga": {
       "path": "../01_kaggle/gga",
       "shared": [
-        "issue"
+        "data-visualization",
+        "issue",
+        "matplotlib"
       ],
       "own": []
     }
