@@ -6,22 +6,22 @@ activation: Writing tests, implementing features with TDD, running E2E tests, or
 
 # Testing
 
-TDD ワークフロー、テストパターン、E2E テスト、eval 駆動開発。
+TDD workflow, test patterns, E2E tests, eval-driven development.
 
 ## Commands
 
-- `/tdd` - TDD ワークフロー（RED→GREEN→REFACTOR）
-- `/test-coverage` - カバレッジ分析と不足テスト生成
-- `/playwright` - Playwright E2E テストの生成・実行（フロントエンドがあるリポジトリのみ）
-- `/eval-driven` - eval 駆動開発（定義・チェック・レポート）
+- `/tdd` - TDD workflow (RED→GREEN→REFACTOR)
+- `/test-coverage` - analyze coverage and generate the missing tests
+- `/playwright` - generate and run Playwright E2E tests (only in repositories that have a frontend)
+- `/eval-driven` - eval-driven development (define, check, report)
 
 ## TDD Workflow
 
 ### Core Principles
 
-1. **Tests BEFORE Code** - 必ずテストを先に書く
+1. **Tests BEFORE Code** - always write the tests first
 2. **Coverage 80%+** - unit + integration + E2E
-3. **Test Behavior, Not Implementation** - ユーザー視点
+3. **Test Behavior, Not Implementation** - the user's point of view
 
 ### Cycle
 
@@ -67,7 +67,7 @@ describe('GET /api/markets', () => {
 
 ## E2E Tests (Playwright)
 
-フロントエンドの無いリポジトリでは、同じ流れを pytest の end-to-end テストとして書く。
+In a repository with no frontend, write the same flow as a pytest end-to-end test.
 
 ```typescript
 import { test, expect } from '@playwright/test'
@@ -83,10 +83,10 @@ test('user can search markets', async ({ page }) => {
 
 ### E2E Capabilities
 
-- クロスブラウザテスト実行
-- スクリーンショット・動画・トレースキャプチャ
-- フレーキーテストの検出と隔離
-- CI/CD パイプラインとの統合
+- Run cross-browser tests
+- Capture screenshots, videos and traces
+- Detect and quarantine flaky tests
+- Integrate with the CI/CD pipeline
 
 ## Mocking
 
@@ -140,23 +140,23 @@ e2e/
 
 ## Eval-Driven Development (EDD)
 
-Evals = AI 開発のためのユニットテスト。
+Evals = unit tests for AI development.
 
 ### Eval Types
 
-- **Capability** - 新機能が正しく動作するか
-- **Regression** - 既存機能が壊れていないか
+- **Capability** - whether a new feature works correctly
+- **Regression** - whether existing features are not broken
 
 ### Grader Types
 
-- **Code-based** - 自動判定（assert, schema validation）
-- **Model-based** - LLM による品質評価
-- **Human** - 人間による評価
+- **Code-based** - automatic judgment (assert, schema validation)
+- **Model-based** - quality evaluation by an LLM
+- **Human** - evaluation by a human
 
 ### Metrics
 
-- `pass@k` - k回中1回以上成功する確率
-- `pass^k` - k回全て成功する確率（信頼性指標）
+- `pass@k` - probability of succeeding at least once in k attempts
+- `pass^k` - probability of succeeding in all k attempts (reliability metric)
 
 ## Common Mistakes
 

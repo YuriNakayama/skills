@@ -1,146 +1,148 @@
 ---
 name: replay-viewer
-description: Orbit Wars の対戦ログをブラウザで再生するスキル。ローカルの self-play ログ (data/lake/selfplay) と Kaggle スクレイピング済みエピソード (data/lake/kaggle_episodes) を対象に、AskUserQuestion でソース・フィルタ条件・対戦を選択させ、kaggle_environments の HTML プレーヤーで再生する。`/replay-viewer` で明示起動されたとき、または「リプレイを見たい」「対戦ログを再生」「self-play の試合を可視化」「Kaggle のエピソードを見たい」「match_id ◯◯ を再生」など、収録済みマッチを目で見たいというニュアンスのリクエストで起動する。1試合ずつのインタラクティブな確認用途。
+description: Skill that replays Orbit Wars match logs in the browser. It covers local self-play logs (data/lake/selfplay) and scraped Kaggle episodes (data/lake/kaggle_episodes). The user picks the source, the filter conditions and the match through AskUserQuestion, and the match is played in the kaggle_environments HTML player. Invoke it when it is started explicitly with `/replay-viewer`, or on requests that mean the user wants to watch a recorded match, such as 「リプレイを見たい」「対戦ログを再生」「self-play の試合を可視化」「Kaggle のエピソードを見たい」「match_id ◯◯ を再生」. It is for checking one match at a time interactively.
 ---
 
 # replay-viewer
 
-このスキルは、収録済みの Orbit Wars 対戦を 1 試合選んでブラウザで再生する。
-明示起動 (`/replay-viewer`) または「リプレイを見せて」系のリクエストで起動する。
+This skill lets the user pick one recorded Orbit Wars match and replays it in the browser.
+It starts on explicit invocation (`/replay-viewer`) or on requests like 「リプレイを見せて」.
 
-## 前提
+Write everything the user reads in Japanese: AskUserQuestion questions, option labels and descriptions, tables and messages. The Japanese phrases quoted in this file are the text to show.
 
-- インデックスとリプレイは DVC 管理。最初に `data/lake/selfplay/matches/` または `data/lake/kaggle_episodes/matches/` が空なら、ユーザーに `uv run --directory backend dvc pull` を案内する
-- 再生は `kaggle_environments.Environment.render(mode="html")` をそのまま使う。新しい可視化は書かない
-- スクリプトは `backend/` 配下で動く必要があるため、必ず `uv run --directory backend python <script>` の形で呼ぶ
+## Prerequisites
 
-## 動作シーケンス
+- The index and the replays are managed by DVC. At the start, if `data/lake/selfplay/matches/` or `data/lake/kaggle_episodes/matches/` is empty, tell the user to run `uv run --directory backend dvc pull`
+- For playback, use `kaggle_environments.Environment.render(mode="html")` as it is. Do not write a new visualization
+- The scripts must run under `backend/`, so always call them in the form `uv run --directory backend python <script>`
 
-ユーザーから「リプレイ見たい」と言われたら、以下を上から実行する。
-途中の判断はユーザーに聞かず、AskUserQuestion で出した選択肢の答えだけを根拠に進める。
+## Sequence
 
-### Step 1 — ソース選択
+When the user says something like 「リプレイ見たい」, run the steps below from the top.
+Do not ask the user about decisions along the way; proceed only on the answers to the options you presented with AskUserQuestion.
 
-最初の AskUserQuestion で「どのデータソースを見るか」を 1 問聞く。
+### Step 1 — Choose the source
 
-| label | 中身 |
+In the first AskUserQuestion, ask one question: 「どのデータソースを見るか」.
+
+| label | Contents |
 |-------|------|
-| `selfplay` | `data/lake/selfplay` 配下の self-play ログ |
-| `kaggle` | `data/lake/kaggle_episodes` 配下の Kaggle スクレイピング済みエピソード |
-| `both` | 両方を時刻順にマージ |
+| `selfplay` | Self-play logs under `data/lake/selfplay` |
+| `kaggle` | Scraped Kaggle episodes under `data/lake/kaggle_episodes` |
+| `both` | Both, merged in time order |
 
-### Step 2 — フィルタ条件
+### Step 2 — Filter conditions
 
-2 問目の AskUserQuestion で、絞り込み条件を multi-select で聞く。
-すべて省略可。指定された項目だけスクリプト引数に渡す。
+In the second AskUserQuestion, ask for the filter conditions as a multi-select.
+All of them are optional. Pass only the specified items as script arguments.
 
-- `mode` — 例: `1v1` / `ffa`。Other で自由入力
-- `agent` — agent 名の部分一致（例: `baseline_v4`、`case4`）
-- `winner` — 勝者の player index (0..3)
-- `limit` — 表示件数 (デフォルト 20)
+- `mode` — e.g. `1v1` / `ffa`. Free input through Other
+- `agent` — partial match on the agent name (e.g. `baseline_v4`, `case4`)
+- `winner` — player index of the winner (0..3)
+- `limit` — number of rows to show (default 20)
 
-ユーザーが「特に絞らない」を選んだ場合は limit=20 だけで進む。
+If the user chooses 「特に絞らない」, proceed with only limit=20.
 
-### Step 3 — 一覧取得と match_id 選択
+### Step 3 — Get the list and choose a match_id
 
-`scripts/list_matches.py` を呼んで、フィルタ済みの上位 N 件を JSON で取得する。
+Call `scripts/list_matches.py` and get the top N filtered matches as JSON.
 
 ```bash
 uv run --directory backend python ../.claude/skills/replay-viewer/scripts/list_matches.py \
     --source <source> [--mode <mode>] [--agent <substr>] [--winner <idx>] --has-replay --limit <N>
 ```
 
-**`--has-replay` の使い分け**:
-- 一般的な「最新リプレイ見たい」系: `--has-replay` を付ける（デフォルト）。replay payload が無いマッチを
-  選ばせて Step 4 で詰むのを防ぐ
-- ただし *特定の agent / 勝者条件* を満たすリプレイをユーザーが要求していて、`--has-replay` を付けると
-  0 件になる場合（古い self-play で payload が DVC に上がっていないケース）は、`--has-replay` を **外す**。
-  index に matchup と seed さえ残っていれば Step 5 のフォールバックで再生可能
+**When to use `--has-replay`**:
+- General requests like "I want to watch the latest replay": add `--has-replay` (the default). This prevents
+  the user from choosing a match that has no replay payload and getting stuck in Step 4
+- However, when the user asks for a replay that satisfies *a specific agent / winner condition* and adding
+  `--has-replay` gives 0 matches (old self-play whose payload was not uploaded to DVC), **remove** `--has-replay`.
+  As long as the matchup and the seed remain in the index, the match can be replayed with the Step 5 fallback
 
-候補が 0 件のときは `--has-replay` を外して再試行 → それでも 0 件なら DVC pull かフィルタ緩和を案内
+When there are 0 candidates, remove `--has-replay` and retry → if there are still 0, tell the user to run DVC pull or loosen the filters
 
-返ってきた JSON を読みやすい表（番号 / started_at / mode / agents / winner / turns）で表示し、
-3 問目の AskUserQuestion で再生したい match を 1 つ選ばせる。
+Show the returned JSON as a readable table (number / started_at / mode / agents / winner / turns), and
+in the third AskUserQuestion have the user choose the one match to replay.
 
-候補が 4 件以下なら AskUserQuestion の選択肢にそのまま入れる。
-5 件以上なら、上位 3 件 + 「番号で指定」のように分岐し、Other 経由で番号または match_id 直接入力を受ける。
+If there are 4 candidates or fewer, put them directly into the AskUserQuestion options.
+If there are 5 or more, branch, for example the top 3 + 「番号で指定」, and accept a number or a match_id typed directly through Other.
 
-候補が 0 件なら、フィルタを緩めるか DVC pull が必要かを案内して終了する。
+If there are 0 candidates, tell the user whether to loosen the filters or whether DVC pull is needed, and end.
 
-### Step 4 — 再生
+### Step 4 — Replay
 
-選ばれた `match_id` と `source` を `scripts/render_replay.py` に渡す。
+Pass the chosen `match_id` and `source` to `scripts/render_replay.py`.
 
 ```bash
 uv run --directory backend python ../.claude/skills/replay-viewer/scripts/render_replay.py \
     --match-id <match_id> --source <source>
 ```
 
-スクリプトは `/tmp/replay-viewer/<match_id>.html` を書き出して既定ブラウザで開く。
-最終行に出力されたパスをユーザーに伝える（ブラウザが自動で開かない環境向け）。
+The script writes `/tmp/replay-viewer/<match_id>.html` and opens it in the default browser.
+Tell the user the path printed on the last line (for environments where the browser does not open automatically).
 
-HTML 上部には agent 識別バナーが固定表示される: `P1 / P2` の seat ラベルと agent 名・version・score、
-勝者には 👑、各 player の色は plate の色 (P1=magenta / P2=teal / P3=orange / P4=blue) と一致する。
-これは公式 Kaggle プレーヤーが seat を `Player 1 / Player 2` としか出さないので、
-どっちがどの agent かを一目で分かるようにするためのもの。
-rerun_match.py 経由で再生した場合は `source=selfplay (rerun)` 表記 + recorded vs observed winner の note も出る。
+A banner that identifies the agents stays fixed at the top of the HTML: the seat labels `P1 / P2` with the agent name, version and score,
+👑 on the winner, and each player's color matches the plate color (P1=magenta / P2=teal / P3=orange / P4=blue).
+This is because the official Kaggle player shows the seats only as `Player 1 / Player 2`,
+so the banner makes it clear at a glance which seat is which agent.
+When the match was replayed through rerun_match.py, the banner also shows `source=selfplay (rerun)` and a note with the recorded vs observed winner.
 
-### Step 5 — replay 欠損時のフォールバック (selfplay のみ)
+### Step 5 — Fallback when the replay is missing (selfplay only)
 
-ユーザーが `--has-replay` 不要の探し方をした、もしくは特定 match_id を直接指定したケースで、
-`render_replay.py` が exit code 4 を返したら **スキップせず** 次のフォールバックに進む。
-self-play は index に `seed` と `agent_*_name` が記録されているので、同一 seed で再走させれば
-HTML を復元できる（`backend/src/dataset/selfplay/agents.py` の `resolve()` で agent コードを読む）。
+When the user searched in a way that does not need `--has-replay`, or specified a particular match_id directly, and
+`render_replay.py` returns exit code 4, **do not skip**; go on to the following fallback.
+For self-play, the index records `seed` and `agent_*_name`, so rerunning the match with the same seed
+restores the HTML (the agent code is loaded by `resolve()` in `backend/src/dataset/selfplay/agents.py`).
 
 ```bash
 uv run --directory backend python ../.claude/skills/replay-viewer/scripts/rerun_match.py \
     --match-id <match_id> --source selfplay
 ```
 
-ユーザーの依頼に「特定 agent が勝った」など勝者条件が含まれていて、かつ最初の再走で
-recorded_winner と observed_winner が食い違った場合は `--require-winner-name <agent>` を付ける。
-スクリプトは同じ matchup の他 row を `started_at` 降順で当たり、勝者条件を満たす seed が出るまで
-最大 `--max-attempts` 回（デフォルト 20）試行する。
+When the user's request includes a winner condition such as "a specific agent won", and in the first rerun
+recorded_winner and observed_winner differ, add `--require-winner-name <agent>`.
+The script goes through the other rows of the same matchup in descending `started_at` order and tries up to
+`--max-attempts` times (default 20) until a seed that satisfies the winner condition appears.
 
 ```bash
 uv run --directory backend python ../.claude/skills/replay-viewer/scripts/rerun_match.py \
     --match-id <match_id> --source selfplay --require-winner-name baseline_v4
 ```
 
-注意点:
-- 再走は agent コードが当時と同一であることを前提にする。コード差分が大きいと winner が変わるが、
-  上記のリトライロジックで「現在のコードでも勝つ seed」を見つけて返す
-- Kaggle episode (`source=kaggle`) は外部実行なのでローカルで再現不能。`render_replay.py` が
-  exit 4 になったら DVC pull かマッチ変更を案内する
+Notes:
+- The rerun assumes that the agent code is the same as it was at the time. If the code differs a lot, the winner changes, but
+  the retry logic above finds and returns "a seed that the agent also wins with the current code"
+- A Kaggle episode (`source=kaggle`) was run externally, so it cannot be reproduced locally. If `render_replay.py`
+  exits with 4, tell the user to run DVC pull or to choose another match
 
-### Step 6 — 次の試合を提示
+### Step 6 — Offer the next match
 
-1 試合の再生 HTML を出した後、**そのまま終わらず** AskUserQuestion で「次に何を見るか」を提示する。
-ユーザーは大抵「もう 1 試合別の seed」「別の agent」「終了」のどれかを選ぶので、それを 4 択以下で渡す。
+After producing the replay HTML for one match, **do not end there**; use AskUserQuestion to offer 「次に何を見るか」.
+The user usually chooses one of "one more match with another seed", "another agent" or "end", so offer these as 4 options or fewer.
 
-提示する選択肢は **その試合のコンテキストから具体的に作る** こと。汎用的な「もう 1 件見る / 終わる」だけだと
-情報量がなく、ユーザーが選びづらい。Step 3 で取得した list_matches の残り候補や、
-今見た試合から自然に派生する angle をベースに 2〜4 択を組み立てる。
+Build the options **concretely from the context of that match**. Generic options alone, such as "watch one more / end",
+carry little information and are hard for the user to choose from. Put together 2 to 4 options based on the remaining candidates from the list_matches
+result obtained in Step 3 and on angles that follow naturally from the match just watched.
 
-例 (今見た試合: il_v1 vs baseline_v1, winner=baseline_v1):
+Example (match just watched: il_v1 vs baseline_v1, winner=baseline_v1). The labels are the Japanese text to show:
 
-| label | 中身 |
+| label | What to do |
 |-------|------|
-| 同じ matchup の別 seed (例: seed298) | list_matches の 2 番目を再生 |
-| 別 agent の試合 (baseline_v4 vs baseline_v5 など) | Step 3 から再開、agent フィルタを変えて再選択 |
-| 同じ agent の勝ちパターンを見たい (例: il_v1 が勝った試合) | フィルタに winner=0 を追加して Step 3 から再開 |
-| 終了 | ここで停止 |
+| 同じ matchup の別 seed (例: seed298) | Replay the second entry of list_matches |
+| 別 agent の試合 (baseline_v4 vs baseline_v5 など) | Restart from Step 3, change the agent filter and choose again |
+| 同じ agent の勝ちパターンを見たい (例: il_v1 が勝った試合) | Add winner=0 to the filters and restart from Step 3 |
+| 終了 | Stop here |
 
-選択肢を作るときに見るべきもの:
-- Step 3 で取得した list の残り候補（既に hit してるので最も安価）
-- ユーザーが当初指定したフィルタの隣接条件（例: `winner=1` で見たなら `winner=0`、
-  agent X で見たなら同じ matchup の別 agent、最新を見たなら 1 つ前）
-- 今見た試合の興味深い特徴（極端に長い/短い、score 差が大きい、など）
+What to look at when building the options:
+- The remaining candidates of the list obtained in Step 3 (the cheapest, because they were already hit)
+- Conditions adjacent to the filters the user specified at first (e.g. `winner=0` if they watched with `winner=1`,
+  another agent of the same matchup if they watched agent X, the one before if they watched the latest)
+- Interesting features of the match just watched (extremely long/short, a large score difference, and so on)
 
-ユーザーが「終了」を選んだ場合のみ停止する。それ以外は Step 3〜5 の該当ステップにジャンプして
-ループを継続する。`/tmp/replay-viewer/` 配下の HTML は使い回しても良い（同じ match_id なら再生成不要）。
+Stop only when the user chooses 「終了」. Otherwise jump to the relevant step among Steps 3 to 5 and
+continue the loop. The HTML files under `/tmp/replay-viewer/` may be reused (no need to regenerate for the same match_id).
 
-## list_matches.py の出力スキーマ
+## Output schema of list_matches.py
 
 ```json
 [
@@ -162,22 +164,22 @@ uv run --directory backend python ../.claude/skills/replay-viewer/scripts/rerun_
 ]
 ```
 
-`source = kaggle` の場合は `episode_id >= 0` で `match_id = kaggle_ep_<episode_id>` となる。
+When `source = kaggle`, `episode_id >= 0` and `match_id = kaggle_ep_<episode_id>`.
 
-## エラーハンドリング
+## Error handling
 
-- list_matches.py が `[]` を返す:
-  - まず `--has-replay` を外して再試行（古い self-play で payload が DVC に無いケース）。再試行で hit したら Step 5 (rerun_match.py) に直接進む
-  - それでも `[]` ならフィルタ緩和か `uv run --directory backend dvc pull` を案内
-- render_replay.py が exit 2 → data root 自体が無い。DVC pull を案内
-- render_replay.py が exit 4 → match_id は index にあるが replay payload が無い。selfplay なら Step 5 の rerun_match.py へフォールバック、kaggle なら DVC pull か別マッチ
-- rerun_match.py が exit 5 → `--require-winner-name` のリトライが上限到達。`--max-attempts` を増やすか agent コードが変わりすぎてる旨をユーザーに伝える
-- ブラウザが開かない環境 → 出力された `/tmp/replay-viewer/<match_id>.html` のパスをそのまま伝える（macOS 以外、SSH 越し等）
+- list_matches.py returns `[]`:
+  - First remove `--has-replay` and retry (old self-play whose payload is not in DVC). If the retry hits, go directly to Step 5 (rerun_match.py)
+  - If it is still `[]`, tell the user to loosen the filters or run `uv run --directory backend dvc pull`
+- render_replay.py exits with 2 → the data root itself does not exist. Tell the user to run DVC pull
+- render_replay.py exits with 4 → the match_id is in the index but there is no replay payload. For selfplay, fall back to rerun_match.py in Step 5; for kaggle, DVC pull or another match
+- rerun_match.py exits with 5 → the `--require-winner-name` retries reached the limit. Tell the user to increase `--max-attempts` or that the agent code has changed too much
+- Environments where the browser does not open → tell the user the printed path `/tmp/replay-viewer/<match_id>.html` as it is (non-macOS, over SSH, etc.)
 
-## やらないこと
+## What this skill does not do
 
-- 複数試合の同時再生・グリッド表示
-- リプレイ HTML の見た目カスタマイズ（公式プレーヤーをそのまま使う）
-- 新規ログの収集（self-play 実行 / Kaggle scrape は別スキル/CLI の責務）
+- Replaying several matches at once or showing them in a grid
+- Customizing the look of the replay HTML (the official player is used as it is)
+- Collecting new logs (running self-play / scraping Kaggle is the job of other skills/CLIs)
 
-将来必要になったらこのスキルを拡張する。今は「1 試合選んで開く」に集中する。
+Extend this skill if these become necessary in the future. For now it focuses on "choose one match and open it".

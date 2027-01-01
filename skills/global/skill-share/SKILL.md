@@ -3,93 +3,95 @@ name: skill-share
 description: Decide and carry out how a skill in the skills hub (~/project/98_skills) is classified — shared across repos (skills/shared/), repo-specific (skills/repos/<repo>/), or no longer distributed — and make skills portable enough to be distributed: merging diverged per-repo variants into one shared version, splitting a skill whose behavior must differ into a separately named skill, and removing absolute paths and other machine- or repo-specific values. Use when the user says "このスキルを共通化して", "shared にまとめて", "改変版を統合して", "このリポジトリだけ別の版にしたい", "共通化を解除", "shared から外して", "このスキルを配布しないで", "スキルの絶対パスを直して", "どこでも動くようにして", when uv run src/hub.py check-paths reports `abs` errors, or when uv run src/hub.py check-duplicates reports duplicated skills. For plain distribute/import that keeps the classification, use skill-transfer instead.
 ---
 
-# skill-share: 共通化・別名への分割と移植性
+# skill-share: sharing, splitting into a separately named skill, and portability
 
-ハブから配布されるスキルは、クローン先・worktree・クラウドセッション・フォルダ再編後でもそのまま動かなければならない。
-このスキルは「どう書けばどこでも動くか」と「どのリポジトリに同じ版を配るか」を判断する。
-配布そのものは skill-transfer に渡す。
+A skill distributed from the hub must work as is in any clone, worktree or cloud session, and after folders are reorganized.
+This skill decides "how to write a skill so it works anywhere" and "which repositories get the same version".
+Hand the distribution itself to skill-transfer.
 
-- 移植性のルールは `references/portability.md`（`skills/shared/` と `skills/repos/` の両方に適用。`own` もコピーで配布されるため）。
-- 改変版の統合の判断基準は `references/merge-variants.md`。
+The user reads and writes Japanese: write questions, tables and reports for the user in Japanese.
 
-## 規則（例外なし）
+- The portability rules are in `references/portability.md` (they apply to both `skills/shared/` and `skills/repos/`, because `own` skills are also distributed by copying).
+- The criteria for merging variants are in `references/merge-variants.md`.
 
-| 規則 | 守らせる仕組み | 違反したときの直し方 |
+## Rules (no exceptions)
+
+| Rule | What enforces it | How to fix a violation |
 |---|---|---|
-| 配布するスキル（`skills/shared/`・`skills/repos/`）に絶対パスを書かない | `uv run src/hub.py check-paths` | `references/portability.md` のとおり、実行時に求める形にする |
-| 1 つの名前には 1 つの中身。層をまたいだ同名も、同名の別内容も作らない | `uv run src/hub.py check-duplicates` | 環境ごとの値の違いは外に出して統合する。振る舞いの違いは別の名前に分ける（下の「別の名前に分ける」） |
+| Do not write absolute paths in distributed skills (`skills/shared/`, `skills/repos/`) | `uv run src/hub.py check-paths` | Compute the value at run time, as `references/portability.md` describes |
+| One name has one content. Do not create the same name across layers, or the same name with different content | `uv run src/hub.py check-duplicates` | Move per-environment values out of the skill and merge. Split differences in behavior into a separate name ("Split into a separately named skill" below) |
 
-許可リストで例外を残すことはしない。直せない・分けられないときは、そのスキルを配布しない（「配布をやめる」）。
-`uv run src/hub.py export` は配布の前に 2 つの検査を実行し、どちらかが失敗したら配布しない。
-`<スキル名>-workspace/`（skill-creator の評価の記録）はスキルではないので、配布も検査もしない（例外ではなく、規則の対象外）。
+Do not keep exceptions in an allowlist. If a skill cannot be fixed or split, do not distribute it ("Stop distributing").
+`uv run src/hub.py export` runs both checks before distributing and distributes nothing if either fails.
+`<skill-name>-workspace/` (skill-creator's evaluation records) is not a skill, so it is neither distributed nor checked (it is outside the rules, not an exception to them).
 
-状態（`same` / `hub` / `repo` / `both` / `unknown`）は `uv run src/hub.py diff --repo <repo>` で見る。表示されないスキルは `same`。
+See the state (`same` / `hub` / `repo` / `both` / `unknown`) with `uv run src/hub.py diff --repo <repo>`. A skill that is not listed is `same`.
 
-## 共通化（own の改変版 → shared の 1 つ）
+## Sharing (own variants → one shared version)
 
-1. **前提を揃える。** 対象スキルを持つ全リポジトリで、そのスキルが `same`（表示されない）か `hub` であること。`repo` / `both` / `unknown` があれば先に skill-transfer で解消する（解消しないとリポジトリ側の変更が失われる）。
-2. **改変版を集める。**
+1. **Meet the precondition.** In every repository that has the skill, the skill must be `same` (not listed) or `hub`. If any is `repo` / `both` / `unknown`, resolve it with skill-transfer first (otherwise the changes on the repository side are lost).
+2. **Collect the variants.**
    ```bash
    cd ~/project/98_skills
-   { find skills/shared -mindepth 1 -maxdepth 1 -type d -name '<name>'; find skills/repos -mindepth 2 -maxdepth 2 -type d -name '<name>'; }   # グロブは使わない（zsh では一致が無いとコマンドごと止まる）
+   { find skills/shared -mindepth 1 -maxdepth 1 -type d -name '<name>'; find skills/repos -mindepth 2 -maxdepth 2 -type d -name '<name>'; }   # do not use globs (in zsh the whole command stops when nothing matches)
    jq -r --arg n <name> '.repos | to_entries[] | select((.value.shared + .value.own) | index($n)) | "\(.key)\t\(if (.value.shared | index($n)) then "shared" else "own" end)"' skills/repos.json
    ```
-   リポジトリにだけある未管理の版（skill-transfer から `unmanaged` で渡されたもの）は `<repo>/.claude/skills/<name>` を直接比較の対象に加える。扱いは手順 3 で決める（下の「未管理の版の扱い」）。
-   版どうしを `diff -r` で比べる。同一の版はまとめて扱う。
-3. **差分を分類する**（`references/merge-variants.md`）。(a) 環境依存の値、(b) 振る舞いの本当の違い、(c) 単に古いだけ。分類結果を表にしてユーザーに見せ、(b) をどう扱うか（統合版に条件として入れる / 別の名前に分ける）を決めてもらう。同じ名前のまま own に残すことはしない（規則に反する）。
+   For an unmanaged version that exists only in a repository (one that skill-transfer handed over as `unmanaged`), add `<repo>/.claude/skills/<name>` directly to the versions being compared. Decide how to handle it in step 3 ("Handling an unmanaged version" below).
+   Compare the versions with `diff -r`. Treat identical versions as one.
+3. **Classify the differences** (`references/merge-variants.md`): (a) environment-dependent values, (b) real differences in behavior, (c) simply outdated. Show the classification to the user as a table and have them decide how to handle (b) (put it in the merged version as a condition / split it into a separate name). Do not leave it as own under the same name (that breaks the rules).
 
-   **未管理の版の扱い**（`repos.json` に載っていないので、manifest にも記録が無い）:
+   **Handling an unmanaged version** (it is not in `repos.json`, so the manifest has no record of it either):
 
-   | 決めたこと | 手順 |
+   | Decision | Steps |
    |---|---|
-   | 統合版に反映し、そのリポジトリも shared にする | 手順 5 で shared に加える（own から外す操作は不要）。状態は `hub` ではなく `unknown` になる（手順 7） |
-   | 振る舞いが違うので別にする | 「別の名前に分ける」の手順で、新しい名前の own（または shared）にする。同じ名前のまま取り込まない（transfer.py が拒否する） |
-   | 採用しない | `<repo>/.claude/skills/<name>` を消すかユーザーに確認する（リポジトリ側のファイル削除）。残すと `unmanaged` のまま `diff` に出続ける |
-4. **統合版を書く。** ハブの `skills/shared/<name>` に直接書く（新規なら作る）。(a) は `references/portability.md` の書き方で置き換え、(c) は新しい方に揃える。
-   1 つの版をそのまま共通化するだけなら `uv run src/hub.py import <repo> <name> --to shared` でもよい。ただしそのスキルが `same` のときだけ（`hub` だと transfer.py が拒否するので、先に skill-transfer で配布する）。統合には使わない。既に別の内容の `skills/shared/<name>` があると transfer.py は拒否する（`--force` で上書きできるが、それは統合を飛ばすことになる）。
-5. **分類を移す。** 共通化するリポジトリごとに:
+   | Reflect it in the merged version and make that repository shared too | Add it to shared in step 5 (no need to remove it from own). Its state becomes `unknown`, not `hub` (step 7) |
+   | Keep it separate because the behavior differs | Follow "Split into a separately named skill" and make it an own (or shared) skill under a new name. Do not import it under the same name (transfer.py refuses) |
+   | Do not adopt it | Ask the user whether to delete `<repo>/.claude/skills/<name>` (this deletes files on the repository side). If it stays, it keeps appearing in `diff` as `unmanaged` |
+4. **Write the merged version.** Write it directly in the hub at `skills/shared/<name>` (create it if new). Replace (a) using the patterns in `references/portability.md`, and bring (c) up to the newer side.
+   If you are only sharing one version as is, `uv run src/hub.py import <repo> <name> --to shared` also works. But only when that skill is `same` (with `hub`, transfer.py refuses, so distribute with skill-transfer first). Do not use it for merging. If a `skills/shared/<name>` with different content already exists, transfer.py refuses (`--force` overwrites it, but that skips the merge).
+5. **Move the classification.** For each repository being shared:
    ```bash
    jq -e --arg r <repo> --arg n <name> '.repos[$r] as $e | if $e == null then error("unknown repo") else . end | .repos[$r].own -= [$n] | .repos[$r].shared = ((.repos[$r].shared + [$n]) | unique)' skills/repos.json > skills/repos.json.tmp \
      && mv skills/repos.json.tmp skills/repos.json \
      && { [ ! -d skills/repos/<repo>/<name> ] || rm -r skills/repos/<repo>/<name>; } \
      || { rm -f skills/repos.json.tmp; echo "分類を移せなかった" >&2; }
    ```
-6. **検査する。** 分類を移した後に `uv run src/hub.py check-paths` と `uv run src/hub.py check-duplicates` を実行し、どちらも exit 0 であること（`skills/repos/<repo>/<name>` の消し忘れ、`repos.json` の不整合、残った改変版もここで出る）。終了コードは出力の最後の行ではなく、コマンドの終了コードそのもので確かめる。
-7. **影響を示して配布を渡す。** `uv run src/hub.py diff` で、上書きされるリポジトリとファイル数を見せる。own から移したリポジトリは `hub` になる。未管理の版から shared に加えたリポジトリは `unknown` になり、通常の配布ではスキップされる。統合版で上書きしてよいことは手順 3 でユーザーが決めているので、skill-transfer には「`unknown` はハブ版を残す（`--repo <repo> --force`）」と伝えて渡す。このとき `import` は使わない（統合版がそのリポジトリの旧版で上書きされ、全リポジトリに配られる）。
+6. **Check.** After moving the classification, run `uv run src/hub.py check-paths` and `uv run src/hub.py check-duplicates`; both must exit 0 (a `skills/repos/<repo>/<name>` you forgot to delete, inconsistencies in `repos.json`, and leftover variants also show up here). Confirm the exit code from the command's exit code itself, not from the last line of output.
+7. **Show the impact and hand over the distribution.** With `uv run src/hub.py diff`, show which repositories will be overwritten and how many files. A repository moved from own becomes `hub`. A repository added to shared from an unmanaged version becomes `unknown` and is skipped by a normal distribution. The user already decided in step 3 that it may be overwritten with the merged version, so hand over to skill-transfer with the message "keep the hub version for `unknown` (`--repo <repo> --force`)". Do not use `import` here (the merged version would be overwritten with that repository's old version and distributed to every repository).
 
-## 別の名前に分ける（1 つの名前に、振る舞いの違う版が要るとき）
+## Split into a separately named skill (when one name needs versions with different behavior)
 
-同じ名前のまま 1 つのリポジトリだけ別の版にする（旧来の「非共通化」）ことはしない。`check-duplicates` の規則に反し、`transfer.py` も拒否する。
-例: git flow と GitHub flow で手順が違うなら、それぞれ別の名前にする。ゲーム AI と強化学習で実験の進め方が違うので `experiment*` と `rl-experiment*` に分けた、など。
+Do not make one repository use a different version under the same name (the old "un-sharing"). It breaks the `check-duplicates` rule, and `transfer.py` refuses it too.
+Example: if the steps differ between git flow and GitHub flow, give each its own name. Another: experiments proceed differently for game AI and for reinforcement learning, so they were split into `experiment*` and `rl-experiment*`.
 
-1. **理由を確認する。** 振る舞いが本当に違うときだけ行う。環境ごとの値（コマンド名、パス、プロジェクト名）が違うだけなら、分けずに `portability.md` の方法で値を外に出して統合する。分岐の条件をリポジトリの中身（ファイルの有無など）で書けるなら、1 つの版に条件として入れるほうがよい。
-2. **新しい名前を決める。** ハブのどこにも無い名前にする（`find skills -mindepth 2 -maxdepth 3 -type d -name '<new>'` が空）。ユーザーが呼ぶコマンド名が変わるので、名前はユーザーに確認する。
-3. **新しいスキルを作る。** 1 つのリポジトリだけが使うなら `skills/repos/<repo>/<new>`、複数なら `skills/shared/<new>` に、分ける版を置く。中で自分の名前を参照している箇所（frontmatter の `name:`、`/<name>` のコマンド、`.claude/skills/<name>/...` のパス、evals の `skill_name`、関連スキルの名前）を新しい名前に揃える。スキル名ではない同じ綴り（ディレクトリ名や普通の名詞）は変えない。
-4. **使い分けを書く。** 両方の description に、どちらを使うかを書く（もう一方が残る場合）。
-5. **分類を移す。** そのリポジトリの `skills/repos.json` で、元の名前を新しい名前に置き換える。元の版を使うリポジトリが無くなったら、元の版を消すか、残った版を元の名前に戻す（版が 1 つなら名前で区別する必要は無い）。
-6. **検査する。** `check-paths` と `check-duplicates` がどちらも exit 0 であること。
-7. **配布を渡す。** 配布すると、リポジトリ側に元の名前のコピーが `unmanaged` として残る。ハブで配っていた版と同一であること（リポジトリ側で書き換えられていないこと）を確かめてから消すよう、skill-transfer に伝える。
+1. **Confirm the reason.** Do this only when the behavior really differs. If only per-environment values (command names, paths, project names) differ, do not split; move the values out using the method in `portability.md` and merge. If the branching condition can be written in terms of the repository's contents (whether a file exists, etc.), it is better to put it in one version as a condition.
+2. **Decide the new name.** Use a name that exists nowhere in the hub (`find skills -mindepth 2 -maxdepth 3 -type d -name '<new>'` is empty). The command name the user calls changes, so confirm the name with the user.
+3. **Create the new skill.** Put the version being split off in `skills/repos/<repo>/<new>` if only one repository uses it, or in `skills/shared/<new>` if several do. Change every place inside it that refers to its own name (`name:` in the frontmatter, `/<name>` commands, `.claude/skills/<name>/...` paths, `skill_name` in evals, names of related skills) to the new name. Do not change the same spelling where it is not the skill name (directory names, ordinary nouns).
+4. **Write which to use.** In both descriptions, write which one to use (if the other one remains).
+5. **Move the classification.** In that repository's entry in `skills/repos.json`, replace the original name with the new name. If no repository uses the original version any more, either delete the original version or rename the remaining version back to the original name (with one version there is no need to tell them apart by name).
+6. **Check.** `check-paths` and `check-duplicates` must both exit 0.
+7. **Hand over the distribution.** After distribution, a copy under the original name remains on the repository side as `unmanaged`. Tell skill-transfer to delete it after confirming that it is identical to the version the hub was distributing (that it was not rewritten on the repository side).
 
-## 配布をやめる
+## Stop distributing
 
-1. 対象のリポジトリで、そのスキルが `same` か `hub` であること（`repo` / `both` / `unknown` ならリポジトリ側の変更を取り込むか捨てるかユーザーに確認する）。
-2. `repos.json` の `shared` / `own` から外す。own なら `skills/repos/<repo>/<name>` を消す。誰も使わなくなった `skills/shared/<name>` は消すかユーザーに確認する。
-3. `src/transfer.py` は配布先のコピーを消さないので、`<repo>/.claude/skills/<name>` を消してよいかユーザーに確認してから消す（リポジトリ側のファイル削除になる）。次の配布で `.hub-manifest` からも外れる。消すことを勧める。コピーを残すと:
-   - 以後 `unmanaged` と表示され、`uv run src/hub.py diff` が常に exit 1 になる（drift が 0 にならない）。
-   - 名前を省いた `uv run src/hub.py import <repo>` で own として取り込まれてしまう。
-   残すならこの 2 点をユーザーに伝え、そのリポジトリでは一括取り込みを使わない。
-4. `uv run src/hub.py check-paths` を実行する。
-5. リポジトリそのものを管理から外す（`skills/repos.json` から消す）ときは、先に `uv run src/hub.py uninstall-hook <名前>` で pre-commit を取り除く（消した後なら `--path <場所>`）。
+1. In the target repository, the skill must be `same` or `hub` (if it is `repo` / `both` / `unknown`, ask the user whether to import or discard the changes on the repository side).
+2. Remove it from `shared` / `own` in `repos.json`. If it is own, delete `skills/repos/<repo>/<name>`. For a `skills/shared/<name>` that nobody uses any more, ask the user whether to delete it.
+3. `src/transfer.py` does not delete the copy at the destination, so ask the user whether `<repo>/.claude/skills/<name>` may be deleted, then delete it (this deletes files on the repository side). The next distribution also removes it from `.hub-manifest`. Recommend deleting it. If the copy stays:
+   - From then on it is shown as `unmanaged`, and `uv run src/hub.py diff` always exits 1 (drift never reaches 0).
+   - `uv run src/hub.py import <repo>` with the name omitted imports it as own.
+   If it stays, tell the user these two points, and do not use bulk import in that repository.
+4. Run `uv run src/hub.py check-paths`.
+5. When removing the repository itself from management (deleting it from `skills/repos.json`), first remove the pre-commit with `uv run src/hub.py uninstall-hook <repo>` (after deleting it, use `--path <dir>`).
 
-## 移植性の修正だけを行うとき
+## When only fixing portability
 
-`uv run src/hub.py check-paths` の `abs` エラーや、ユーザーが「どこでも動くように」と頼んだとき。分類は変えずに、`references/portability.md` に沿ってハブの該当スキルを書き換える。版が複数あれば全部に同じ修正をする（統合のよい機会なので共通化を提案する）。書き換えたら `uv run src/hub.py check-paths` を通し、配布は skill-transfer に渡す。
+For `abs` errors from `uv run src/hub.py check-paths`, or when the user asks to make a skill work anywhere (e.g. "どこでも動くように"). Without changing the classification, rewrite the skill in the hub following `references/portability.md`. If there are several versions, apply the same fix to all of them (it is a good occasion to merge, so propose sharing). After rewriting, make `uv run src/hub.py check-paths` pass, and hand the distribution to skill-transfer.
 
-例外は設けない。すぐに直せない違反は、許可して配布し続けるのではなく、直すまでそのスキルを配布しない（「配布をやめる」）。検査を通すために `src/` の検査を書き換えない。
+Make no exceptions. A violation that cannot be fixed right away is not allowed and kept in distribution; do not distribute that skill until it is fixed ("Stop distributing"). Do not rewrite the checks in `src/` to make the checks pass.
 
-## 報告すること
+## What to report
 
-- 版の一覧と分類（a/b/c）の表、ユーザーが決めた扱い。
-- `repos.json` の変更（どのリポジトリが shared / own になったか、どこで配布をやめたか）。
-- 次の配布で上書きされるリポジトリ。
-- コミットはユーザーに言われたときだけ。
+- The list of versions, the table of classifications (a/b/c), and the handling the user decided.
+- The changes to `repos.json` (which repositories became shared / own, where distribution was stopped).
+- The repositories that will be overwritten by the next distribution.
+- Commit only when the user tells you to.

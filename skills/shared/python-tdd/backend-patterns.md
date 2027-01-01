@@ -6,21 +6,21 @@ activation: Writing, reviewing, testing, or fixing Python/FastAPI backend code
 
 # Backend
 
-Python/FastAPI バックエンド開発の包括的スキル。パターン、アーキテクチャ、テスト、ビルド修正、コードレビュー。
+Comprehensive skill for Python/FastAPI backend development. Patterns, architecture, testing, build fixes, code review.
 
 ## Commands
 
-- `/python-tdd` - TDD ワークフロー（RED→GREEN→REFACTOR）
-- `/python-lint` - ビルド・型・lint エラーの段階的修正
-- `/python-review` - コードレビュー（パターン、async安全性、セキュリティ）
-- `/typescript-lint` - TypeScript/ビルド・lintエラーの段階的修正（フロントエンドがあるリポジトリのみ）
+- `/python-tdd` - TDD workflow (RED→GREEN→REFACTOR)
+- `/python-lint` - fix build, type and lint errors step by step
+- `/python-review` - code review (patterns, async safety, security)
+- `/typescript-lint` - fix TypeScript/build and lint errors step by step (only in repositories that have a frontend)
 
 ## Core Principles
 
-1. **Readability Counts** - PEP 8 準拠
-2. **Explicit is Better than Implicit** - 明確なコード
-3. **Composition over Inheritance** - Protocol パターン優先
-4. **Type Safety** - 全関数に型ヒント
+1. **Readability Counts** - follow PEP 8
+2. **Explicit is Better than Implicit** - clear code
+3. **Composition over Inheritance** - prefer the Protocol pattern
+4. **Type Safety** - type hints on every function
 
 ## Type Hints (Python 3.10+)
 

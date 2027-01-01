@@ -108,11 +108,11 @@ Assuming the release preparation is complete and the `main` branch is up to date
 feature/* or fix/*  →  PR → merge to main  →  tag the main commit
 ```
 
-GitHub flow なので `develop` / `release/*` といった長命ブランチは存在しない。
-リリース対象の変更が `main` にマージされたら、その `main` のコミットに直接 semver タグを打つ。
-通常は HEAD だが、過去のコミットを指定したい場合は `git tag v<VERSION> <SHA>` で固定する。
+This is GitHub flow, so long-lived branches such as `develop` / `release/*` do not exist.
+Once the changes to release are merged into `main`, put a semver tag directly on that `main` commit.
+Normally this is HEAD, but to specify a past commit, pin it with `git tag v<VERSION> <SHA>`.
 
-緊急修正も区別なし: `fix/*` ブランチからの PR を `main` にマージし、必要なら直後に新しいタグを打つ。
+Urgent fixes are treated no differently: merge the PR from a `fix/*` branch into `main` and, if needed, put a new tag right after.
 
 ### Versioning Rules
 

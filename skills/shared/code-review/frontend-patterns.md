@@ -6,18 +6,18 @@ activation: Writing, reviewing, or refactoring TypeScript/React/Next.js code
 
 # Frontend
 
-TypeScript/React/Next.js のコーディング規約、パターン、パフォーマンス最適化。
+Coding conventions, patterns and performance optimization for TypeScript/React/Next.js.
 
 ## Commands
 
-- `/code-review` - コード品質・セキュリティレビュー
+- `/code-review` - code quality and security review
 
 ## Code Quality Principles
 
-- **Readability First** - 自己文書化コード優先
-- **KISS** - 最もシンプルな解法
-- **DRY** - 共通ロジックの抽出
-- **YAGNI** - 不要な機能を作らない
+- **Readability First** - prefer self-documenting code
+- **KISS** - the simplest solution
+- **DRY** - extract shared logic
+- **YAGNI** - do not build features that are not needed
 
 ## TypeScript Standards
 

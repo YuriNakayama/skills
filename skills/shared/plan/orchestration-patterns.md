@@ -6,46 +6,46 @@ activation: Complex features, multi-step tasks, agent coordination, or implement
 
 # Orchestration
 
-エージェントオーケストレーション、実装計画、マルチエージェントワークフロー。
+Agent orchestration, implementation planning, multi-agent workflows.
 
 ## Commands
 
-- `/plan` - 要件整理・リスク評価・ステップバイステップの実装計画作成
-- `/orchestrate` - 複数エージェントの逐次・並列ワークフロー実行
+- `/plan` - organize requirements, assess risks, and create a step-by-step implementation plan
+- `/orchestrate` - run sequential and parallel workflows of multiple agents
 
 ## Workflow Types
 
-- `feature` - 新機能実装
-- `bugfix` - バグ修正
-- `refactor` - リファクタリング
-- `security` - セキュリティ監査
-- `custom` - カスタムワークフロー
+- `feature` - implement a new feature
+- `bugfix` - fix a bug
+- `refactor` - refactoring
+- `security` - security audit
+- `custom` - custom workflow
 
 ## Iterative Retrieval Pattern
 
-マルチエージェントワークフローにおける「コンテキスト問題」を解決するパターン。
+A pattern that solves the "context problem" in multi-agent workflows.
 
-### 問題
+### Problem
 
-サブエージェントは限られたコンテキストで起動される:
-- どのファイルに関連コードがあるか不明
-- コードベースのパターンが不明
-- プロジェクト用語が不明
+Subagents are started with limited context:
+- They do not know which files contain the relevant code
+- They do not know the patterns of the codebase
+- They do not know the project terminology
 
-### 解決策: 4フェーズループ
+### Solution: 4-phase loop
 
 ```
-DISPATCH → EVALUATE → REFINE → LOOP (最大3サイクル)
+DISPATCH → EVALUATE → REFINE → LOOP (at most 3 cycles)
 ```
 
-1. **DISPATCH** - 初期クエリでコンテキストを取得
-2. **EVALUATE** - 取得した情報の関連性を評価
-3. **REFINE** - 不足情報を特定し検索を改善
-4. **LOOP** - 十分なコンテキストが得られるまで繰り返し（最大3回）
+1. **DISPATCH** - retrieve context with an initial query
+2. **EVALUATE** - evaluate the relevance of the retrieved information
+3. **REFINE** - identify the missing information and improve the search
+4. **LOOP** - repeat until enough context has been obtained (at most 3 times)
 
-### ベストプラクティス
+### Best practices
 
-- 最初のクエリは広めに設定
-- 各サイクルで具体性を上げる
-- 3サイクルで収束しない場合は人間に確認
-- 取得情報はハンドオフドキュメントに集約
+- Make the first query broad
+- Increase the specificity in each cycle
+- If it does not converge in 3 cycles, ask a human
+- Collect the retrieved information in the handoff document
